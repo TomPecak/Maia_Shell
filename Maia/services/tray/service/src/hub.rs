@@ -27,6 +27,7 @@ use tokio::sync::mpsc;
 use crate::desktop::{Apps, Process};
 use crate::image::{ImageRef, ImageStoreRef};
 use crate::model::Item;
+use crate::protocol::Flavor;
 use crate::rpc;
 use crate::tray_capnp::{menu_listener, tray_listener};
 
@@ -45,6 +46,8 @@ pub struct Address {
     /// The bus name to call (well-known or unique)
     pub name: String,
     pub path: String,
+    /// The names of its interface: KDE's until the item task has found out (protocol.rs)
+    pub flavor: Flavor,
 }
 
 impl Address {
@@ -61,7 +64,7 @@ impl Address {
         };
         zbus::names::BusName::try_from(name.as_str()).ok()?;
         zbus::zvariant::ObjectPath::try_from(path.as_str()).ok()?;
-        Some(Address { service: format!("{name}{path}"), name, path })
+        Some(Address { service: format!("{name}{path}"), name, path, flavor: Flavor::default() })
     }
 }
 
@@ -257,6 +260,13 @@ impl Hub {
         if let Some(entry) = this.items.get_mut(&id) {
             entry.owner = owner;
             entry.process = process;
+        }
+    }
+
+    /// The item task has found which interface the item has
+    pub fn set_flavor(hub: &HubRef, id: u32, flavor: Flavor) {
+        if let Some(entry) = hub.borrow_mut().items.get_mut(&id) {
+            entry.address.flavor = flavor;
         }
     }
 

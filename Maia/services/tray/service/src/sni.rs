@@ -13,6 +13,10 @@
 //! Reading all properties after any signal is what Plasma does too; the arguments of the signals
 //! (NewStatus has one) are not needed, and an application that forgets a signal is right again at
 //! its next one.
+//!
+//! The item's interface is found at its first read: KDE's names, else freedesktop.org's
+//! (protocol.rs). Its signals are followed under both from the start, so nothing is missed while
+//! that is found out; the calls and the later reads go to the one it has.
 
 use std::collections::HashMap;
 use std::rc::Weak;
@@ -25,8 +29,8 @@ use zbus::zvariant::OwnedValue;
 use crate::hub::{Address, CALL_TIMEOUT, Hub, ItemRead};
 use crate::image::ImageStore;
 use crate::model::{Item, Properties, ToolTip, read_properties};
+use crate::protocol::Flavor;
 
-pub const INTERFACE: &str = "org.kde.StatusNotifierItem";
 
 /// The shortest time between two reads of one item
 pub const READ_INTERVAL: Duration = Duration::from_millis(100);
@@ -37,7 +41,8 @@ pub async fn call<B>(connection: &zbus::Connection, address: &Address, method: &
 where
     B: serde::ser::Serialize + zbus::zvariant::DynamicType,
 {
-    let call = connection.call_method(Some(address.name.as_str()), address.path.as_str(), Some(INTERFACE), method, body);
+    let interface = address.flavor.item_interface();
+    let call = connection.call_method(Some(address.name.as_str()), address.path.as_str(), Some(interface), method, body);
     match tokio::time::timeout(CALL_TIMEOUT, call).await {
         Ok(Ok(_)) => {}
         Ok(Err(zbus::Error::MethodError(name, _, _))) if name.as_str() == "org.freedesktop.DBus.Error.UnknownMethod" => {}
@@ -50,7 +55,8 @@ where
 /// without it ignore it)
 pub async fn provide_token(connection: &zbus::Connection, address: &Address, token: &str) {
     let body = (token,);
-    let call = connection.call_method(Some(address.name.as_str()), address.path.as_str(), Some(INTERFACE), "ProvideXdgActivationToken", &body);
+    let interface = address.flavor.item_interface();
+    let call = connection.call_method(Some(address.name.as_str()), address.path.as_str(), Some(interface), "ProvideXdgActivationToken", &body);
     let _ = tokio::time::timeout(CALL_TIMEOUT, call).await;
 }
 
@@ -77,26 +83,39 @@ async fn process_of(connection: &zbus::Connection, owner: &str) -> crate::deskto
 
 enum Read {
     Properties(HashMap<String, OwnedValue>),
+    /// The object has no such interface (or none of its properties)
+    NoInterface,
     /// The object or the application is gone
     Gone,
     /// It did not answer this time
     Failed,
 }
 
-async fn read(connection: &zbus::Connection, address: &Address) -> Read {
-    let body = (INTERFACE,);
+async fn read(connection: &zbus::Connection, address: &Address, flavor: Flavor) -> Read {
+    let body = (flavor.item_interface(),);
     let call = connection.call_method(Some(address.name.as_str()), address.path.as_str(), Some("org.freedesktop.DBus.Properties"), "GetAll", &body);
     match tokio::time::timeout(CALL_TIMEOUT, call).await {
+        // Some implementations answer an interface they do not have with no properties
         Ok(Ok(reply)) => match reply.body().deserialize::<HashMap<String, OwnedValue>>() {
+            Ok(map) if map.is_empty() => Read::NoInterface,
             Ok(map) => Read::Properties(map),
             Err(_) => Read::Gone,
         },
         Ok(Err(zbus::Error::MethodError(name, _, _)))
             if matches!(
                 name.as_str(),
+                "org.freedesktop.DBus.Error.UnknownInterface"
+                    | "org.freedesktop.DBus.Error.UnknownProperty"
+                    | "org.freedesktop.DBus.Error.InvalidArgs"
+            ) =>
+        {
+            Read::NoInterface
+        }
+        Ok(Err(zbus::Error::MethodError(name, _, _)))
+            if matches!(
+                name.as_str(),
                 "org.freedesktop.DBus.Error.ServiceUnknown"
                     | "org.freedesktop.DBus.Error.UnknownObject"
-                    | "org.freedesktop.DBus.Error.UnknownInterface"
                     | "org.freedesktop.DBus.Error.UnknownMethod"
                     | "org.freedesktop.DBus.Error.NameHasNoOwner"
             ) =>
@@ -131,8 +150,30 @@ async fn resolve(hub: &Weak<RefCell<Hub>>, properties: Properties) -> Option<Ite
     Some(ItemRead { item, images, menu_path: properties.menu, sni_id: properties.id })
 }
 
+/// The first read: the item's interface, KDE's names first, and its properties
+async fn first_read(connection: &zbus::Connection, address: &Address) -> (Flavor, Read) {
+    for flavor in Flavor::ALL {
+        match read(connection, address, flavor).await {
+            Read::NoInterface => continue,
+            other => return (flavor, other),
+        }
+    }
+    (Flavor::default(), Read::Gone)
+}
+
+/// The signals of an item's interface from its owner
+async fn signals_of(connection: &zbus::Connection, owner: &str, path: &str, flavor: Flavor) -> zbus::Result<zbus::MessageStream> {
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender(owner)?
+        .path(path)?
+        .interface(flavor.item_interface())?
+        .build();
+    zbus::MessageStream::for_match_rule(rule, connection, Some(64)).await
+}
+
 /// Follows one item until it is gone (or the hub removes it and aborts the task)
-pub async fn track(hub: Weak<RefCell<Hub>>, id: u32, address: Address, connection: zbus::Connection) {
+pub async fn track(hub: Weak<RefCell<Hub>>, id: u32, mut address: Address, connection: zbus::Connection) {
     let remove = |hub: &Weak<RefCell<Hub>>| {
         if let Some(hub) = hub.upgrade() {
             Hub::remove_item(&hub, id);
@@ -142,27 +183,19 @@ pub async fn track(hub: Weak<RefCell<Hub>>, id: u32, address: Address, connectio
         remove(&hub);
         return;
     };
-    // Subscribed before the first read: a change in between is not lost
-    let rule = zbus::MatchRule::builder()
-        .msg_type(zbus::message::Type::Signal)
-        .sender(owner.as_str())
-        .and_then(|b| b.path(address.path.as_str()))
-        .and_then(|b| b.interface(INTERFACE))
-        .map(|b| b.build());
-    let mut signals = match rule {
-        Ok(rule) => match zbus::MessageStream::for_match_rule(rule, &connection, Some(64)).await {
-            Ok(stream) => stream,
-            Err(error) => {
-                eprintln!("maia-tray-service: {}: {error}", address.service);
-                remove(&hub);
-                return;
-            }
-        },
-        Err(_) => {
+    // Subscribed before the first read, under both names: a change in between is not lost
+    let (kde, freedesktop) = match (
+        signals_of(&connection, &owner, &address.path, Flavor::Kde).await,
+        signals_of(&connection, &owner, &address.path, Flavor::Freedesktop).await,
+    ) {
+        (Ok(kde), Ok(freedesktop)) => (kde, freedesktop),
+        (Err(error), _) | (_, Err(error)) => {
+            eprintln!("maia-tray-service: {}: {error}", address.service);
             remove(&hub);
             return;
         }
     };
+    let mut signals = futures::stream::select(kde, freedesktop);
     let process = process_of(&connection, &owner).await;
     match hub.upgrade() {
         Some(hub) => Hub::set_owner(&hub, id, owner, process),
@@ -172,14 +205,28 @@ pub async fn track(hub: Weak<RefCell<Hub>>, id: u32, address: Address, connectio
     let mut read_once = false;
     loop {
         let started = tokio::time::Instant::now();
-        match read(&connection, &address).await {
+        let result = if read_once {
+            read(&connection, &address, address.flavor).await
+        } else {
+            let (flavor, result) = first_read(&connection, &address).await;
+            if matches!(result, Read::Properties(_)) && flavor != address.flavor {
+                address.flavor = flavor;
+                match hub.upgrade() {
+                    Some(hub) => Hub::set_flavor(&hub, id, flavor),
+                    None => return,
+                }
+            }
+            result
+        };
+        match result {
             Read::Properties(map) => {
                 let Some(read) = resolve(&hub, read_properties(&map)).await else { return };
                 let Some(hub) = hub.upgrade() else { return };
                 Hub::item_read(&hub, id, read);
                 read_once = true;
             }
-            Read::Gone => {
+            // Its interface (or the whole object) went away
+            Read::Gone | Read::NoInterface => {
                 remove(&hub);
                 return;
             }

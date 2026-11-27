@@ -1,12 +1,17 @@
-//! The watcher: org.kde.StatusNotifierWatcher at /StatusNotifierWatcher on the session bus, where
-//! applications register their items, and the host side of it.
+//! The watcher: org.kde.StatusNotifierWatcher and org.freedesktop.StatusNotifierWatcher at
+//! /StatusNotifierWatcher on the session bus, where applications register their items, and the
+//! host side of it.
 //!
 //! The service is the session's watcher and its only host: it says a host is there
 //! (IsStatusNotifierHostRegistered, which Qt and libappindicator check before they show an item at
 //! all), and reads every registered item itself.
 //!
-//! When another program keeps the watcher's name (Plasma's kded module in a session that runs it),
-//! the service waits in the name's queue and is a host of that watcher meanwhile: it registers
+//! Both names of the protocol (protocol.rs) are one watcher: one object with both interfaces, one
+//! list of items (an application may register through either and is listed by both), the signals
+//! sent through both.
+//!
+//! When another program keeps one of the names (Plasma's kded module in a session that runs it),
+//! the service waits in that name's queue and is a host of that watcher meanwhile: it registers
 //! with it, takes its items and follows its signals. When the other watcher ends, the bus gives the
 //! name to the service, and applications register again with it (they watch the name).
 //!
@@ -23,8 +28,8 @@ use zbus::message::Header;
 use zbus::object_server::SignalEmitter;
 
 use crate::hub::{Address, Hub, HubRef, WatcherSignal, WatcherState};
+use crate::protocol::Flavor;
 
-pub const NAME: &str = "org.kde.StatusNotifierWatcher";
 pub const PATH: &str = "/StatusNotifierWatcher";
 pub const PROTOCOL_VERSION: i32 = 0;
 
@@ -36,7 +41,9 @@ pub enum WatcherCall {
     NameGone(String),
 }
 
-pub struct Watcher {
+/// What both interfaces share
+#[derive(Clone)]
+struct Shared {
     calls: mpsc::UnboundedSender<WatcherCall>,
     state: Arc<Mutex<WatcherState>>,
 }
@@ -49,81 +56,116 @@ fn gone() -> zbus::fdo::Error {
     zbus::fdo::Error::Failed("the tray service is ending".into())
 }
 
-#[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
-impl Watcher {
-    async fn register_status_notifier_item(&self, #[zbus(header)] header: Header<'_>, service: String) -> zbus::fdo::Result<()> {
-        let sender = sender_of(&header);
+impl Shared {
+    fn register_item(&self, sender: String, service: String) -> zbus::fdo::Result<()> {
         let address = Address::from_registration(&sender, &service)
             .ok_or_else(|| zbus::fdo::Error::InvalidArgs(format!("\"{service}\" is neither a bus name nor an object path")))?;
         self.calls.send(WatcherCall::RegisterItem(address)).map_err(|_| gone())
     }
 
-    async fn register_status_notifier_host(&self, #[zbus(header)] header: Header<'_>, service: String) -> zbus::fdo::Result<()> {
-        let name = if service.trim().is_empty() { sender_of(&header) } else { service.trim().to_string() };
+    fn register_host(&self, sender: String, service: String) -> zbus::fdo::Result<()> {
+        let name = if service.trim().is_empty() { sender } else { service.trim().to_string() };
         self.calls.send(WatcherCall::RegisterHost(name)).map_err(|_| gone())
     }
 
-    #[zbus(property)]
-    fn registered_status_notifier_items(&self) -> Vec<String> {
+    fn items(&self) -> Vec<String> {
         self.state.lock().unwrap().items.clone()
     }
-
-    /// We are a host, always
-    #[zbus(property)]
-    fn is_status_notifier_host_registered(&self) -> bool {
-        true
-    }
-
-    #[zbus(property)]
-    fn protocol_version(&self) -> i32 {
-        PROTOCOL_VERSION
-    }
-
-    #[zbus(signal)]
-    async fn status_notifier_item_registered(emitter: &SignalEmitter<'_>, service: &str) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    async fn status_notifier_item_unregistered(emitter: &SignalEmitter<'_>, service: &str) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    async fn status_notifier_host_registered(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    async fn status_notifier_host_unregistered(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 }
 
-/// Our name as a host (org.kde.StatusNotifierHost-<pid>)
-pub fn host_name() -> String {
-    format!("org.kde.StatusNotifierHost-{}", std::process::id())
+/// One interface of the watcher, under the name `$name`: the same methods, properties and
+/// signals for both (the interface macro takes its name as a literal)
+macro_rules! watcher_interface {
+    ($type:ident, $name:tt) => {
+        pub struct $type(Shared);
+
+        #[zbus::interface(name = $name)]
+        impl $type {
+            async fn register_status_notifier_item(&self, #[zbus(header)] header: Header<'_>, service: String) -> zbus::fdo::Result<()> {
+                self.0.register_item(sender_of(&header), service)
+            }
+
+            async fn register_status_notifier_host(&self, #[zbus(header)] header: Header<'_>, service: String) -> zbus::fdo::Result<()> {
+                self.0.register_host(sender_of(&header), service)
+            }
+
+            #[zbus(property)]
+            fn registered_status_notifier_items(&self) -> Vec<String> {
+                self.0.items()
+            }
+
+            /// We are a host, always
+            #[zbus(property)]
+            fn is_status_notifier_host_registered(&self) -> bool {
+                true
+            }
+
+            #[zbus(property)]
+            fn protocol_version(&self) -> i32 {
+                PROTOCOL_VERSION
+            }
+
+            #[zbus(signal)]
+            async fn status_notifier_item_registered(emitter: &SignalEmitter<'_>, service: &str) -> zbus::Result<()>;
+
+            #[zbus(signal)]
+            async fn status_notifier_item_unregistered(emitter: &SignalEmitter<'_>, service: &str) -> zbus::Result<()>;
+
+            #[zbus(signal)]
+            async fn status_notifier_host_registered(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
+            #[zbus(signal)]
+            async fn status_notifier_host_unregistered(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+        }
+    };
 }
 
-/// Serves the watcher on `connection` and connects it to the hub, then takes the watcher's name (or
-/// waits for it, a host of the other watcher meanwhile). Everything runs in the background of the
-/// current LocalSet. Returns whether the name is ours now.
-pub async fn serve(connection: &zbus::Connection, hub: &HubRef) -> zbus::Result<bool> {
+watcher_interface!(KdeWatcher, "org.kde.StatusNotifierWatcher");
+watcher_interface!(FreedesktopWatcher, "org.freedesktop.StatusNotifierWatcher");
+
+/// Which of the watcher's names are the service's
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Names {
+    pub kde: bool,
+    pub freedesktop: bool,
+}
+
+/// Serves the watcher on `connection` and connects it to the hub, then takes both of the watcher's
+/// names (or waits for one another program keeps, a host of that watcher meanwhile). Everything
+/// runs in the background of the current LocalSet. Returns which names are the service's now.
+pub async fn serve(connection: &zbus::Connection, hub: &HubRef) -> zbus::Result<Names> {
     let (calls, call_receiver) = mpsc::unbounded_channel();
     let (out, out_receiver) = mpsc::unbounded_channel();
-    let state = hub.borrow().watcher_state();
-    connection.object_server().at(PATH, Watcher { calls: calls.clone(), state }).await?;
+    let shared = Shared { calls: calls.clone(), state: hub.borrow().watcher_state() };
+    let server = connection.object_server();
+    server.at(PATH, KdeWatcher(shared.clone())).await?;
+    server.at(PATH, FreedesktopWatcher(shared)).await?;
     hub.borrow_mut().set_watcher_out(out);
     tokio::task::spawn_local(run_calls(hub.clone(), call_receiver));
     tokio::task::spawn_local(run_signals(connection.clone(), out_receiver));
-    // Before the name is taken: an item that registers at once is followed from the start
+    // Before the names are taken: an item that registers at once is followed from the start
     watch_owners(connection, calls).await?;
 
-    let host = host_name();
-    if let Err(error) = connection.request_name(host.as_str()).await {
-        eprintln!("maia-tray-service: {host}: {error}");
+    let mut names = Names::default();
+    for flavor in Flavor::ALL {
+        let host = flavor.host_name();
+        if let Err(error) = connection.request_name(host.as_str()).await {
+            eprintln!("maia-tray-service: {host}: {error}");
+        }
+        // In the queue, without replacing: a watcher that runs is left alone (and zbus's default
+        // flags would replace it)
+        let reply = connection.request_name_with_flags(flavor.watcher_name(), enumflags2::BitFlags::empty()).await?;
+        let ours = matches!(reply, RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner);
+        match flavor {
+            Flavor::Kde => names.kde = ours,
+            Flavor::Freedesktop => names.freedesktop = ours,
+        }
+        if !ours {
+            eprintln!("maia-tray-service: another program is {}; a host of it until it ends", flavor.watcher_name());
+            tokio::task::spawn_local(follow_other_watcher(connection.clone(), hub.clone(), flavor));
+        }
     }
-    // In the queue, without replacing: a watcher that runs is left alone (and zbus's default
-    // flags would replace it)
-    let reply = connection.request_name_with_flags(NAME, enumflags2::BitFlags::empty()).await?;
-    let ours = matches!(reply, RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner);
-    if !ours {
-        eprintln!("maia-tray-service: another program is the watcher; a host of it until it ends");
-        tokio::task::spawn_local(follow_other_watcher(connection.clone(), hub.clone()));
-    }
-    Ok(ours)
+    Ok(names)
 }
 
 async fn run_calls(hub: HubRef, mut calls: mpsc::UnboundedReceiver<WatcherCall>) {
@@ -138,15 +180,27 @@ async fn run_calls(hub: HubRef, mut calls: mpsc::UnboundedReceiver<WatcherCall>)
     }
 }
 
-/// Sends the watcher's signals in the hub's order
+/// Sends the watcher's signals in the hub's order, through both interfaces
 async fn run_signals(connection: zbus::Connection, mut out: mpsc::UnboundedReceiver<WatcherSignal>) {
     let Ok(emitter) = SignalEmitter::new(&connection, PATH) else { return };
     while let Some(signal) = out.recv().await {
-        let result = match signal {
-            WatcherSignal::ItemRegistered(service) => Watcher::status_notifier_item_registered(&emitter, &service).await,
-            WatcherSignal::ItemUnregistered(service) => Watcher::status_notifier_item_unregistered(&emitter, &service).await,
-            WatcherSignal::HostRegistered => Watcher::status_notifier_host_registered(&emitter).await,
-            WatcherSignal::HostUnregistered => Watcher::status_notifier_host_unregistered(&emitter).await,
+        let result = match &signal {
+            WatcherSignal::ItemRegistered(service) => {
+                let kde = KdeWatcher::status_notifier_item_registered(&emitter, service).await;
+                kde.and(FreedesktopWatcher::status_notifier_item_registered(&emitter, service).await)
+            }
+            WatcherSignal::ItemUnregistered(service) => {
+                let kde = KdeWatcher::status_notifier_item_unregistered(&emitter, service).await;
+                kde.and(FreedesktopWatcher::status_notifier_item_unregistered(&emitter, service).await)
+            }
+            WatcherSignal::HostRegistered => {
+                let kde = KdeWatcher::status_notifier_host_registered(&emitter).await;
+                kde.and(FreedesktopWatcher::status_notifier_host_registered(&emitter).await)
+            }
+            WatcherSignal::HostUnregistered => {
+                let kde = KdeWatcher::status_notifier_host_unregistered(&emitter).await;
+                kde.and(FreedesktopWatcher::status_notifier_host_unregistered(&emitter).await)
+            }
         };
         if let Err(error) = result {
             eprintln!("maia-tray-service: D-Bus signal: {error}");
@@ -170,31 +224,30 @@ async fn watch_owners(connection: &zbus::Connection, calls: mpsc::UnboundedSende
     Ok(())
 }
 
-#[zbus::proxy(interface = "org.kde.StatusNotifierWatcher", default_path = "/StatusNotifierWatcher", gen_blocking = false)]
-trait OtherWatcher {
-    fn register_status_notifier_host(&self, service: &str) -> zbus::Result<()>;
-    #[zbus(property)]
-    fn registered_status_notifier_items(&self) -> zbus::Result<Vec<String>>;
-    #[zbus(signal)]
-    fn status_notifier_item_registered(&self, service: &str) -> zbus::Result<()>;
-    #[zbus(signal)]
-    fn status_notifier_item_unregistered(&self, service: &str) -> zbus::Result<()>;
+/// The service string of a Registered/Unregistered signal of another watcher
+fn signal_service(message: &zbus::Message) -> Option<String> {
+    message.body().deserialize::<String>().ok()
 }
 
-/// A host of another watcher: its items are ours to show, until the bus gives us its name
-async fn follow_other_watcher(connection: zbus::Connection, hub: HubRef) {
+/// A host of another program's watcher of `flavor`: its items are ours to show, until the bus
+/// gives us its name
+async fn follow_other_watcher(connection: zbus::Connection, hub: HubRef, flavor: Flavor) {
+    let name = flavor.watcher_name();
     let Ok(dbus) = zbus::fdo::DBusProxy::new(&connection).await else { return };
     let Ok(mut acquired) = dbus.receive_name_acquired().await else { return };
-    let Ok(other) = OtherWatcherProxy::builder(&connection)
-        .destination(NAME)
-        .and_then(|b| Ok(b.cache_properties(zbus::proxy::CacheProperties::No)))
-        .map(|b| b.build())
-    else {
+    let built = zbus::proxy::Builder::<zbus::Proxy>::new(&connection)
+        .destination(name)
+        .and_then(|b| b.path(PATH))
+        .and_then(|b| b.interface(name))
+        .map(|b| b.cache_properties(zbus::proxy::CacheProperties::No).build());
+    let Ok(other) = (match built {
+        Ok(future) => future.await,
+        Err(error) => Err(error),
+    }) else {
         return;
     };
-    let Ok(other) = other.await else { return };
     let (Ok(mut registered), Ok(mut unregistered)) =
-        (other.receive_status_notifier_item_registered().await, other.receive_status_notifier_item_unregistered().await)
+        (other.receive_signal("StatusNotifierItemRegistered").await, other.receive_signal("StatusNotifierItemUnregistered").await)
     else {
         return;
     };
@@ -204,27 +257,27 @@ async fn follow_other_watcher(connection: zbus::Connection, hub: HubRef) {
             Hub::add_item(&hub, address);
         }
     };
-    if let Err(error) = other.register_status_notifier_host(&host_name()).await {
-        eprintln!("maia-tray-service: registering with the other watcher: {error}");
+    if let Err(error) = other.call_method("RegisterStatusNotifierHost", &(flavor.host_name(),)).await {
+        eprintln!("maia-tray-service: registering with the other {name}: {error}");
     }
-    for service in other.registered_status_notifier_items().await.unwrap_or_default() {
+    for service in other.get_property::<Vec<String>>("RegisteredStatusNotifierItems").await.unwrap_or_default() {
         add(&service);
     }
     loop {
         tokio::select! {
-            Some(signal) = registered.next() => {
-                if let Ok(args) = signal.args() {
-                    add(args.service());
+            Some(message) = registered.next() => {
+                if let Some(service) = signal_service(&message) {
+                    add(&service);
                 }
             }
-            Some(signal) = unregistered.next() => {
-                if let Ok(args) = signal.args() {
-                    Hub::remove_service(&hub, args.service());
+            Some(message) = unregistered.next() => {
+                if let Some(service) = signal_service(&message) {
+                    Hub::remove_service(&hub, &service);
                 }
             }
             Some(signal) = acquired.next() => {
-                if signal.args().is_ok_and(|a| a.name() == NAME) {
-                    eprintln!("maia-tray-service: the watcher now");
+                if signal.args().is_ok_and(|a| a.name() == name) {
+                    eprintln!("maia-tray-service: {name} now");
                     return;
                 }
             }

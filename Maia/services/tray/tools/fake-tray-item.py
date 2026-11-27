@@ -18,6 +18,7 @@ it, as an application would, and the menu changes (LayoutUpdated).
     fake-tray-item.py                                  # "Fake chat", an icon of the theme
     fake-tray-item.py --title Music --icon media-playback-start --status Passive
     fake-tray-item.py --pixmap ff8800 --attention-after 5
+    fake-tray-item.py --freedesktop          # org.freedesktop.StatusNotifier* instead of org.kde.*
     fake-tray-item.py --menu "Show,-,Status>(o)Online|( )Away|( )Busy,[x]Sounds,!Offline mode,-,Quit"
 """
 
@@ -131,6 +132,7 @@ def square(color, side):
 class Item:
     def __init__(self, args, bus):
         self.bus = bus
+        self.interface = f"{args.prefix}.StatusNotifierItem"
         self.path = "/StatusNotifierItem"
         self.title = args.title
         self.status = args.status
@@ -173,7 +175,7 @@ class Item:
         invocation.return_value(None)
 
     def signal(self, name, value=None):
-        self.bus.emit_signal(None, self.path, "org.kde.StatusNotifierItem", name, value)
+        self.bus.emit_signal(None, self.path, self.interface, name, value)
 
     # --- The menu ---
 
@@ -291,27 +293,32 @@ def main():
     parser.add_argument("--menu", default="Show,-,Quit", help="the menu (see above), '' none")
     parser.add_argument("--item-is-menu", action="store_true", help="a click opens the menu")
     parser.add_argument("--attention-after", type=float, default=0, help="seconds until it needs attention")
+    parser.add_argument("--freedesktop", action="store_true",
+                        help="freedesktop.org's names (interface, bus name, watcher) instead of KDE's")
     args = parser.parse_args()
+    args.prefix = "org.freedesktop" if args.freedesktop else "org.kde"
     if args.pixmap:
         args.icon = ""
 
     bus = Gio.bus_get_sync(Gio.BusType.SESSION)
     item = Item(args, bus)
-    bus.register_object(item.path, Gio.DBusNodeInfo.new_for_xml(ITEM_XML).interfaces[0], item.call, item.get_property, None)
+    item_xml = ITEM_XML.replace("org.kde.StatusNotifierItem", item.interface)
+    bus.register_object(item.path, Gio.DBusNodeInfo.new_for_xml(item_xml).interfaces[0], item.call, item.get_property, None)
     bus.register_object("/MenuBar", Gio.DBusNodeInfo.new_for_xml(MENU_XML).interfaces[0], item.menu_call, item.menu_property, None)
-    name = f"org.kde.StatusNotifierItem-{os.getpid()}-1"
+    name = f"{args.prefix}.StatusNotifierItem-{os.getpid()}-1"
+    watcher = f"{args.prefix}.StatusNotifierWatcher"
     Gio.bus_own_name_on_connection(bus, name, Gio.BusNameOwnerFlags.NONE, None, None)
 
     def register():
         try:
-            bus.call_sync("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", "org.kde.StatusNotifierWatcher",
+            bus.call_sync(watcher, "/StatusNotifierWatcher", watcher,
                           "RegisterStatusNotifierItem", GLib.Variant("(s)", (name,)), None, Gio.DBusCallFlags.NONE, 5000)
             say(f"registered {name}")
         except GLib.Error as error:
             say(f"no watcher: {error.message}")
 
     # As KStatusNotifierItem: registered when the watcher is there, again when it comes back
-    Gio.bus_watch_name_on_connection(bus, "org.kde.StatusNotifierWatcher", Gio.BusNameWatcherFlags.NONE,
+    Gio.bus_watch_name_on_connection(bus, watcher, Gio.BusNameWatcherFlags.NONE,
                                      lambda *a: register(), None)
 
     if args.attention_after > 0:

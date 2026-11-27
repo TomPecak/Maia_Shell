@@ -6,7 +6,8 @@
 # show their icons the way they do on every Linux desktop: StatusNotifierItem over D-Bus (KDE's
 # specification, used by Qt, KDE, GTK through libayatana-appindicator, Electron, Chromium). The
 # service is both sides of it:
-#   - the watcher (org.kde.StatusNotifierWatcher): applications register their items with it;
+#   - the watcher (org.kde.StatusNotifierWatcher, and the same as org.freedesktop.StatusNotifierWatcher
+#     for the applications of freedesktop.org's names): applications register their items with it;
 #   - the only host: it reads the items, their menus (com.canonical.dbusmenu) and their images, and
 #     gives them to the shells through this contract.
 # Old X11 icons (XEmbed: Wine, old GTK2 and Java programs) come through KDE's xembedsniproxy, which

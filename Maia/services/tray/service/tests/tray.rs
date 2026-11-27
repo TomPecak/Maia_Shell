@@ -33,7 +33,7 @@ fn an_item_registered_by_its_bus_name_is_shown() {
     let bus = Bus::start();
     local(async {
         let service = Service::start(&bus).await;
-        assert!(service.watcher);
+        assert!(service.names.kde && service.names.freedesktop);
         let shell = Shell::connect(&service.hub).await;
         assert!(shell.seen.borrow().items.is_empty());
         let watcher = watcher(&bus).await;
@@ -342,10 +342,10 @@ fn with_another_watcher_the_service_is_its_host_until_it_ends() {
         other.request_name("org.kde.StatusNotifierWatcher").await.unwrap();
 
         let service = Service::start(&bus).await;
-        assert!(!service.watcher);
+        assert!(!service.names.kde && service.names.freedesktop);
         let shell = Shell::connect(&service.hub).await;
         shell.wait("the other watcher's item", |s| s.items.len() == 1).await;
-        assert_eq!(hosts.lock().unwrap().as_slice(), [maia_tray::watcher::host_name()]);
+        assert_eq!(hosts.lock().unwrap().as_slice(), [Flavor::Kde.host_name()]);
 
         // The other watcher ends: the name is the service's now
         drop(other);
@@ -361,5 +361,86 @@ fn with_another_watcher_the_service_is_its_host_until_it_ends() {
         }
         assert!(watcher.is_status_notifier_host_registered().await.unwrap());
         assert_eq!(shell.seen.borrow().items.len(), 1);
+    });
+}
+
+/// The watcher's freedesktop.org interface (its own module: the signal types of the proxy macro
+/// have the same names as KDE's)
+mod freedesktop {
+    #[zbus::proxy(interface = "org.freedesktop.StatusNotifierWatcher", default_service = "org.freedesktop.StatusNotifierWatcher", default_path = "/StatusNotifierWatcher", gen_blocking = false)]
+    pub trait FreedesktopWatcher {
+        #[zbus(property)]
+        fn registered_status_notifier_items(&self) -> zbus::Result<Vec<String>>;
+        #[zbus(property)]
+        fn is_status_notifier_host_registered(&self) -> zbus::Result<bool>;
+        #[zbus(signal)]
+        fn status_notifier_item_registered(&self, service: &str) -> zbus::Result<()>;
+    }
+}
+
+#[test]
+fn an_item_of_freedesktop_orgs_names_is_shown_followed_and_clicked() {
+    let bus = Bus::start();
+    local(async {
+        let service = Service::start(&bus).await;
+        let shell = Shell::connect(&service.hub).await;
+        let connection = bus.connect().await;
+        let fd_watcher = freedesktop::FreedesktopWatcherProxy::builder(&connection).cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
+        assert!(fd_watcher.is_status_notifier_host_registered().await.unwrap());
+        let mut registered = fd_watcher.receive_status_notifier_item_registered().await.unwrap();
+
+        // Its interface, its bus name and the watcher it registers with: all freedesktop.org's
+        let app = App::start_with(&bus, ItemState::default(), "/StatusNotifierItem", true, Flavor::Freedesktop).await;
+        shell.wait("the item", |s| s.items.len() == 1).await;
+        let (id, item) = shell.single();
+        assert_eq!((item.title.as_str(), item.icon_name.as_str()), ("Chat", "chat"));
+        let listed = format!("{}/StatusNotifierItem", app.name);
+        assert_eq!(fd_watcher.registered_status_notifier_items().await.unwrap(), [listed.clone()]);
+        assert_eq!(*tokio::time::timeout(TIMEOUT, registered.next()).await.unwrap().unwrap().args().unwrap().service(), listed);
+        // KDE's watcher lists it too: one list
+        assert_eq!(watcher(&bus).await.registered_status_notifier_items().await.unwrap(), [listed]);
+
+        // Its signals are followed, its methods called through its interface
+        app.set(|s| s.status = "NeedsAttention".into());
+        app.new_status("NeedsAttention").await;
+        shell.wait("attention", |s| s.items.values().all(|i| i.status == t::Status::NeedsAttention)).await;
+        assert_eq!(shell.activate(id, "token-3").await, t::ErrorCode::None);
+        eventually("Activate", || app.calls().contains(&"Activate 10 20".to_string())).await;
+        assert!(app.calls().contains(&"Token token-3".to_string()));
+        drop(app);
+        shell.wait("no item", |s| s.items.is_empty()).await;
+    });
+}
+
+#[test]
+fn the_bus_name_says_nothing_of_the_interface() {
+    let bus = Bus::start();
+    local(async {
+        let service = Service::start(&bus).await;
+        let shell = Shell::connect(&service.hub).await;
+        // As Claude: a freedesktop.org name and watcher, KDE's interface
+        let app = App::serve_with(&bus, ItemState::default(), "/StatusNotifierItem", false, Flavor::Kde).await;
+        let name = format!("org.freedesktop.StatusNotifierItem-{}-9", std::process::id());
+        app.connection.request_name(name.as_str()).await.unwrap();
+        app.connection
+            .call_method(Some("org.freedesktop.StatusNotifierWatcher"), "/StatusNotifierWatcher", Some("org.freedesktop.StatusNotifierWatcher"), "RegisterStatusNotifierItem", &(name.as_str(),))
+            .await
+            .unwrap();
+        shell.wait("the item", |s| s.items.len() == 1).await;
+        // And the other way round: KDE's watcher, freedesktop.org's interface, by path
+        let _other = App::serve_with(&bus, ItemState { id: "other".into(), ..ItemState::default() }, "/org/ayatana/NotificationItem/other", false, Flavor::Freedesktop).await;
+        _other
+            .connection
+            .call_method(Some("org.kde.StatusNotifierWatcher"), "/StatusNotifierWatcher", Some("org.kde.StatusNotifierWatcher"), "RegisterStatusNotifierItem", &("/org/ayatana/NotificationItem/other",))
+            .await
+            .unwrap();
+        shell.wait("two items", |s| s.items.len() == 2).await;
+        // Registered twice, under both names: one item
+        app.connection
+            .call_method(Some("org.kde.StatusNotifierWatcher"), "/StatusNotifierWatcher", Some("org.kde.StatusNotifierWatcher"), "RegisterStatusNotifierItem", &(name.as_str(),))
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(shell.seen.borrow().items.len(), 2);
     });
 }

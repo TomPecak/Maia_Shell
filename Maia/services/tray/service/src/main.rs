@@ -7,8 +7,9 @@
 //!
 //! Socket: $MAIA_TRAY_SOCKET or $XDG_RUNTIME_DIR/maia/tray-$WAYLAND_DISPLAY.sock (TrayHost)
 //! Images: $XDG_RUNTIME_DIR/maia/tray-$WAYLAND_DISPLAY/
-//! D-Bus:  org.kde.StatusNotifierWatcher (or a host of the program that keeps it) and
-//!         org.kde.StatusNotifierHost-<pid> on the session bus
+//! D-Bus:  org.kde.StatusNotifierWatcher and org.freedesktop.StatusNotifierWatcher (or a host of a
+//!         program that keeps one), org.kde.StatusNotifierHost-<pid> and
+//!         org.freedesktop.StatusNotifierHost-<pid> on the session bus
 
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
@@ -98,12 +99,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             });
 
-            let ours = watcher::serve(&connection, &hub).await?;
+            let names = watcher::serve(&connection, &hub).await?;
+            let role = |ours: bool| if ours { "the watcher" } else { "a host of another watcher" };
             eprintln!(
-                "maia-tray-service {} serves {}{}",
+                "maia-tray-service {} serves {}; KDE's names: {}, freedesktop.org's: {}",
                 env!("CARGO_PKG_VERSION"),
                 path.display(),
-                if ours { ", the watcher" } else { ", a host of another watcher" }
+                role(names.kde),
+                role(names.freedesktop)
             );
             let host = Host::client(hub.clone());
             let mut terminate = signal(SignalKind::terminate())?;

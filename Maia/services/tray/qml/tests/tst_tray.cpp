@@ -94,6 +94,7 @@ private Q_SLOTS:
     void clicksReachTheApplication();
     void menusFollowTheApplication();
     void pixelsBecomeFiles();
+    void freedesktopNamesWorkToo();
     void itemsGoWithTheirApplication();
 
 private:
@@ -324,6 +325,26 @@ void TestTray::pixelsBecomeFiles()
     QTRY_VERIFY_WITH_TIMEOUT(model.index(0).data(TrayItemsModel::CurrentIconIsMaskRole).toBool(), 5000);
     QVERIFY(model.index(0).data(TrayItemsModel::IconIsMaskRole).toBool());
     QVERIFY(changes.last().at(2).value<QList<int>>().contains(TrayItemsModel::CurrentIconIsMaskRole));
+}
+
+// An application of freedesktop.org's names: the same item, followed and clicked the same way
+void TestTray::freedesktopNamesWorkToo()
+{
+    TrayItemsModel model;
+    Tray tray;
+    FakeApp app(m_environment, {QStringLiteral("--freedesktop"), QStringLiteral("--title"), QStringLiteral("Freedesktop")});
+    QTRY_COMPARE_WITH_TIMEOUT(model.rowCount(), 1, 5000);
+    QCOMPARE(model.index(0).data(TrayItemsModel::TitleRole).toString(), QStringLiteral("Freedesktop"));
+    app.send(QStringLiteral("title Renamed"));
+    QTRY_COMPARE_WITH_TIMEOUT(model.index(0).data(TrayItemsModel::TitleRole).toString(), QStringLiteral("Renamed"), 5000);
+    tray.activate(model.index(0).data(TrayItemsModel::ItemIdRole).toUInt(), 1, 2);
+    QVERIFY(app.waitFor(QStringLiteral("Activate 1 2")));
+
+    TrayMenu menu;
+    menu.setItemId(model.index(0).data(TrayItemsModel::ItemIdRole).toUInt());
+    menu.setActive(true);
+    QTRY_VERIFY_WITH_TIMEOUT(menu.ready(), 5000);
+    QCOMPARE(menu.entries()->rowCount(), 3);
 }
 
 void TestTray::itemsGoWithTheirApplication()

@@ -18,13 +18,13 @@ X11 icons ──XEmbed──► xembedsniproxy (KDE) ──► an item like any 
 
 | Door | For | What |
 |---|---|---|
-| `org.kde.StatusNotifierWatcher` (session D-Bus) | every application: Qt (`QSystemTrayIcon`, `KStatusNotifierItem`), GTK through libayatana-appindicator, Electron and Chromium, `xembedsniproxy` | `RegisterStatusNotifierItem` (a bus name, an object path, or both), `RegisterStatusNotifierHost`, `RegisteredStatusNotifierItems`, `IsStatusNotifierHostRegistered` (always true: the service is a host), the four signals |
+| `org.kde.StatusNotifierWatcher` and `org.freedesktop.StatusNotifierWatcher` (session D-Bus, one watcher under both names) | every application: Qt (`QSystemTrayIcon`, `KStatusNotifierItem`), GTK through libayatana-appindicator, Electron and Chromium, `xembedsniproxy`; the libraries that speak freedesktop.org's names | `RegisterStatusNotifierItem` (a bus name, an object path, or both), `RegisterStatusNotifierHost`, `RegisteredStatusNotifierItems`, `IsStatusNotifierHostRegistered` (always true: the service is a host), the four signals |
 | `TrayHost` (Cap'n Proto, `tray-<display>.sock`) | shells (`Maia.Tray`) | the items (snapshot, then batches), activate and secondary activate with an activation token, scroll, the application's own context menu, `openMenu` → a `Menu` while the shell shows it |
 
 | Directory | What it is |
 |---|---|
 | `contract/tray.capnp` | The contract, with its rules |
-| `service/` | The service (Rust): `watcher.rs` the watcher (or a host of another one), `sni.rs` one task per item, `menu.rs` menus, `model.rs` and `markup.rs` an item's properties as plain values, `image.rs` icons as files, `desktop.rs` the item's application, `hub.rs` the shared state and the batches, `rpc.rs` the Cap'n Proto door |
+| `service/` | The service (Rust): `protocol.rs` the protocol's two names, `watcher.rs` the watcher (or a host of another one), `sni.rs` one task per item, `menu.rs` menus, `model.rs` and `markup.rs` an item's properties as plain values, `image.rs` icons as files, `desktop.rs` the item's application, `hub.rs` the shared state and the batches, `rpc.rs` the Cap'n Proto door |
 | `qml/` | `Maia.Tray`, for shells: `Tray`, `TrayItemsModel`, `TrayMenu` |
 | `tools/fake-tray-item.py` | An application with an item and a menu, driven from its standard input, for tests and by hand |
 
@@ -35,6 +35,12 @@ X11 icons ──XEmbed──► xembedsniproxy (KDE) ──► an item like any 
   icon while no host is registered. When another program keeps the watcher's name (Plasma's kded
   module), the service waits in the name's queue and is a host of that watcher meanwhile; Maia's
   `kded6rc` keeps kded's module off.
+- **Both names of the protocol.** KDE's (`org.kde.StatusNotifier*`, nearly everyone) and
+  freedesktop.org's (`org.freedesktop.StatusNotifier*`, some Go and Rust libraries and Electron
+  applications) are one watcher with one list (`protocol.rs`). An item's interface is found at its
+  first read, KDE's first: one call more, once, for an item of freedesktop.org's interface; its
+  bus name says nothing (Claude: a freedesktop.org name, KDE's interface). Its signals are followed
+  under both names from the start, its calls go to the one it has.
 - **Nothing waits for an application.** Each item has its own task: it reads all properties
   (`GetAll`) after any signal of the item, at most every 100 ms (an animated icon is a few reads a
   second), with a time limit of 5 s per call. An item that never answers is never shown; one whose

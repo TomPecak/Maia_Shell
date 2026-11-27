@@ -20,6 +20,7 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue, StructureBuilder, Value};
 
 use maia_tray::hub::{Hub, HubRef};
 use maia_tray::image::ImageStore;
+pub use maia_tray::protocol::Flavor;
 use maia_tray::rpc::{self, Host};
 use maia_tray::tray_capnp::{self as t, menu_listener, tray_host, tray_listener};
 
@@ -101,7 +102,8 @@ pub struct Service {
     pub connection: zbus::Connection,
     pub images: TempDir,
     /// Whether it got the watcher's name
-    pub watcher: bool,
+    /// Which of the watcher's names it got
+    pub names: maia_tray::watcher::Names,
 }
 
 impl Service {
@@ -109,8 +111,8 @@ impl Service {
         let images = TempDir::new("images");
         let connection = bus.connect().await;
         let hub = Hub::new(ImageStore::new(Some(images.0.clone())), Some(connection.clone()));
-        let watcher = maia_tray::watcher::serve(&connection, &hub).await.unwrap();
-        Service { hub, connection, images, watcher }
+        let names = maia_tray::watcher::serve(&connection, &hub).await.unwrap();
+        Service { hub, connection, images, names }
     }
 }
 
@@ -153,80 +155,88 @@ impl Default for ItemState {
 
 pub type Calls = Arc<Mutex<Vec<String>>>;
 
-struct ItemIface {
-    state: Arc<Mutex<ItemState>>,
-    calls: Calls,
+/// An item's interface under one of the protocol's names (the interface macro takes a literal)
+macro_rules! item_interface {
+    ($type:ident, $name:tt) => {
+        struct $type {
+            state: Arc<Mutex<ItemState>>,
+            calls: Calls,
+        }
+
+        #[zbus::interface(name = $name)]
+        impl $type {
+            #[zbus(property)]
+            fn id(&self) -> String {
+                self.state.lock().unwrap().id.clone()
+            }
+            #[zbus(property)]
+            fn title(&self) -> String {
+                let mut state = self.state.lock().unwrap();
+                state.reads += 1;
+                state.title.clone()
+            }
+            #[zbus(property)]
+            fn status(&self) -> String {
+                self.state.lock().unwrap().status.clone()
+            }
+            #[zbus(property)]
+            fn category(&self) -> String {
+                self.state.lock().unwrap().category.clone()
+            }
+            #[zbus(property)]
+            fn icon_name(&self) -> String {
+                self.state.lock().unwrap().icon_name.clone()
+            }
+            #[zbus(property)]
+            fn icon_pixmap(&self) -> Vec<(i32, i32, Vec<u8>)> {
+                self.state.lock().unwrap().icon_pixmap.clone()
+            }
+            #[zbus(property)]
+            fn attention_icon_name(&self) -> String {
+                self.state.lock().unwrap().attention_icon_name.clone()
+            }
+            #[zbus(property)]
+            fn tool_tip(&self) -> (String, Vec<(i32, i32, Vec<u8>)>, String, String) {
+                self.state.lock().unwrap().tool_tip.clone()
+            }
+            #[zbus(property)]
+            fn item_is_menu(&self) -> bool {
+                self.state.lock().unwrap().item_is_menu
+            }
+            #[zbus(property)]
+            fn menu(&self) -> OwnedObjectPath {
+                let menu = self.state.lock().unwrap().menu.clone();
+                OwnedObjectPath::try_from(if menu.is_empty() { "/".to_string() } else { menu }).unwrap()
+            }
+
+            fn activate(&self, x: i32, y: i32) {
+                self.calls.lock().unwrap().push(format!("Activate {x} {y}"));
+            }
+            fn secondary_activate(&self, x: i32, y: i32) {
+                self.calls.lock().unwrap().push(format!("SecondaryActivate {x} {y}"));
+            }
+            fn context_menu(&self, x: i32, y: i32) {
+                self.calls.lock().unwrap().push(format!("ContextMenu {x} {y}"));
+            }
+            fn scroll(&self, delta: i32, orientation: String) {
+                self.calls.lock().unwrap().push(format!("Scroll {delta} {orientation}"));
+            }
+            fn provide_xdg_activation_token(&self, token: String) {
+                self.calls.lock().unwrap().push(format!("Token {token}"));
+            }
+
+            #[zbus(signal)]
+            async fn new_icon(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+            #[zbus(signal)]
+            async fn new_title(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+            #[zbus(signal)]
+            async fn new_status(emitter: &SignalEmitter<'_>, status: &str) -> zbus::Result<()>;
+        }
+    };
 }
 
-#[zbus::interface(name = "org.kde.StatusNotifierItem")]
-impl ItemIface {
-    #[zbus(property)]
-    fn id(&self) -> String {
-        self.state.lock().unwrap().id.clone()
-    }
-    #[zbus(property)]
-    fn title(&self) -> String {
-        let mut state = self.state.lock().unwrap();
-        state.reads += 1;
-        state.title.clone()
-    }
-    #[zbus(property)]
-    fn status(&self) -> String {
-        self.state.lock().unwrap().status.clone()
-    }
-    #[zbus(property)]
-    fn category(&self) -> String {
-        self.state.lock().unwrap().category.clone()
-    }
-    #[zbus(property)]
-    fn icon_name(&self) -> String {
-        self.state.lock().unwrap().icon_name.clone()
-    }
-    #[zbus(property)]
-    fn icon_pixmap(&self) -> Vec<(i32, i32, Vec<u8>)> {
-        self.state.lock().unwrap().icon_pixmap.clone()
-    }
-    #[zbus(property)]
-    fn attention_icon_name(&self) -> String {
-        self.state.lock().unwrap().attention_icon_name.clone()
-    }
-    #[zbus(property)]
-    fn tool_tip(&self) -> (String, Vec<(i32, i32, Vec<u8>)>, String, String) {
-        self.state.lock().unwrap().tool_tip.clone()
-    }
-    #[zbus(property)]
-    fn item_is_menu(&self) -> bool {
-        self.state.lock().unwrap().item_is_menu
-    }
-    #[zbus(property)]
-    fn menu(&self) -> OwnedObjectPath {
-        let menu = self.state.lock().unwrap().menu.clone();
-        OwnedObjectPath::try_from(if menu.is_empty() { "/".to_string() } else { menu }).unwrap()
-    }
-
-    fn activate(&self, x: i32, y: i32) {
-        self.calls.lock().unwrap().push(format!("Activate {x} {y}"));
-    }
-    fn secondary_activate(&self, x: i32, y: i32) {
-        self.calls.lock().unwrap().push(format!("SecondaryActivate {x} {y}"));
-    }
-    fn context_menu(&self, x: i32, y: i32) {
-        self.calls.lock().unwrap().push(format!("ContextMenu {x} {y}"));
-    }
-    fn scroll(&self, delta: i32, orientation: String) {
-        self.calls.lock().unwrap().push(format!("Scroll {delta} {orientation}"));
-    }
-    fn provide_xdg_activation_token(&self, token: String) {
-        self.calls.lock().unwrap().push(format!("Token {token}"));
-    }
-
-    #[zbus(signal)]
-    async fn new_icon(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
-    #[zbus(signal)]
-    async fn new_title(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
-    #[zbus(signal)]
-    async fn new_status(emitter: &SignalEmitter<'_>, status: &str) -> zbus::Result<()>;
-}
+item_interface!(KdeItem, "org.kde.StatusNotifierItem");
+item_interface!(FreedesktopItem, "org.freedesktop.StatusNotifierItem");
 
 /// One entry of a fake menu: (id, label, children)
 #[derive(Clone, Debug)]
@@ -291,38 +301,53 @@ pub struct App {
     pub menu: Arc<Mutex<FakeEntry>>,
     pub path: String,
     pub name: String,
+    pub flavor: Flavor,
 }
 
 impl App {
     /// An application with an item at `path` (and its menu at /MenuBar), registered with the
     /// watcher by its bus name (`by_name`, as KStatusNotifierItem) or by its path (libappindicator)
     pub async fn start(bus: &Bus, state: ItemState, path: &str, by_name: bool) -> App {
-        let app = App::serve(bus, state, path, by_name).await;
+        App::start_with(bus, state, path, by_name, Flavor::Kde).await
+    }
+
+    /// The same with the names of `flavor`: its interface, its bus name, the watcher it registers with
+    pub async fn start_with(bus: &Bus, state: ItemState, path: &str, by_name: bool, flavor: Flavor) -> App {
+        let app = App::serve_with(bus, state, path, by_name, flavor).await;
         app.register(if by_name { &app.name } else { path }).await;
         app
     }
 
     /// The application without its registration
     pub async fn serve(bus: &Bus, state: ItemState, path: &str, by_name: bool) -> App {
+        App::serve_with(bus, state, path, by_name, Flavor::Kde).await
+    }
+
+    pub async fn serve_with(bus: &Bus, state: ItemState, path: &str, by_name: bool, flavor: Flavor) -> App {
         let connection = bus.connect().await;
         let state = Arc::new(Mutex::new(state));
         let calls: Calls = Arc::default();
         let menu = Arc::new(Mutex::new(entry(0, "", vec![entry(1, "_Show", vec![]), entry(2, "Quit", vec![])])));
-        connection.object_server().at(path, ItemIface { state: state.clone(), calls: calls.clone() }).await.unwrap();
+        match flavor {
+            Flavor::Kde => connection.object_server().at(path, KdeItem { state: state.clone(), calls: calls.clone() }).await.unwrap(),
+            Flavor::Freedesktop => {
+                connection.object_server().at(path, FreedesktopItem { state: state.clone(), calls: calls.clone() }).await.unwrap()
+            }
+        };
         connection.object_server().at("/MenuBar", MenuIface { root: menu.clone(), calls: calls.clone() }).await.unwrap();
         let name = if by_name {
-            let name = format!("org.kde.StatusNotifierItem-{}-{}", std::process::id(), connection.unique_name().unwrap().trim_start_matches(':').replace('.', "_"));
+            let name = format!("{}-{}-{}", flavor.item_interface(), std::process::id(), connection.unique_name().unwrap().trim_start_matches(':').replace('.', "_"));
             connection.request_name(name.as_str()).await.unwrap();
             name
         } else {
             connection.unique_name().unwrap().to_string()
         };
-        App { connection, state, calls, menu, path: path.to_string(), name }
+        App { connection, state, calls, menu, path: path.to_string(), name, flavor }
     }
 
     pub async fn register(&self, service: &str) {
         self.connection
-            .call_method(Some("org.kde.StatusNotifierWatcher"), "/StatusNotifierWatcher", Some("org.kde.StatusNotifierWatcher"), "RegisterStatusNotifierItem", &(service,))
+            .call_method(Some(self.flavor.watcher_name()), "/StatusNotifierWatcher", Some(self.flavor.watcher_name()), "RegisterStatusNotifierItem", &(service,))
             .await
             .unwrap();
     }
@@ -333,12 +358,18 @@ impl App {
 
     pub async fn new_icon(&self) {
         let emitter = SignalEmitter::new(&self.connection, self.path.as_str()).unwrap();
-        ItemIface::new_icon(&emitter).await.unwrap();
+        match self.flavor {
+            Flavor::Kde => KdeItem::new_icon(&emitter).await.unwrap(),
+            Flavor::Freedesktop => FreedesktopItem::new_icon(&emitter).await.unwrap(),
+        }
     }
 
     pub async fn new_status(&self, status: &str) {
         let emitter = SignalEmitter::new(&self.connection, self.path.as_str()).unwrap();
-        ItemIface::new_status(&emitter, status).await.unwrap();
+        match self.flavor {
+            Flavor::Kde => KdeItem::new_status(&emitter, status).await.unwrap(),
+            Flavor::Freedesktop => FreedesktopItem::new_status(&emitter, status).await.unwrap(),
+        }
     }
 
     pub async fn layout_updated(&self) {

@@ -32,6 +32,7 @@ pub mod image;
 pub mod markup;
 pub mod menu;
 pub mod model;
+pub mod protocol;
 pub mod rpc;
 pub mod sni;
 pub mod watcher;
