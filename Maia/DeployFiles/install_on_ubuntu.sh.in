@@ -5,70 +5,84 @@ VERSION="@PROJECT_VERSION@"
 MAIA_DIR_NAME="Maia_${VERSION}"
 MAIA_OPT_PATH="/opt/Maia/${MAIA_DIR_NAME}"
 
-echo "Starting package lists update..."
-# Attempt to run apt update. If it fails (e.g., no internet connection), the script will enter the 'if' block
-if ! sudo apt update; then
-    echo "=========================================================================="
-    echo "CRITICAL ERROR: Failed to update package lists (apt update)."
-    echo "Check your internet connection or network settings!"
-    echo "=========================================================================="
-    exit 1
+# --no-packages: only Maia itself (a reinstall after a build: build_install.sh); without it the
+# packages Maia needs are installed first (apt, which needs the internet)
+INSTALL_PACKAGES=1
+for ARGUMENT in "$@"; do
+    case "${ARGUMENT}" in
+        --no-packages) INSTALL_PACKAGES=0 ;;
+        *) echo "Unknown option: ${ARGUMENT} (only --no-packages)"; exit 2 ;;
+    esac
+done
+
+if [ "${INSTALL_PACKAGES}" = 1 ]; then
+    echo "Starting package lists update..."
+    # Attempt to run apt update. If it fails (e.g., no internet connection), the script will enter the 'if' block
+    if ! sudo apt update; then
+        echo "=========================================================================="
+        echo "CRITICAL ERROR: Failed to update package lists (apt update)."
+        echo "Check your internet connection or network settings!"
+        echo "=========================================================================="
+        exit 1
+    fi
+
+    # Install kwin_wayland (compositor) and Xwayland (compatibility with X11-only applications)
+    # kwin (-y option automatically confirms the installation)
+    sudo apt install -y --no-install-recommends --no-install-suggests kwin-wayland
+    sudo apt install -y --no-install-recommends --no-install-suggests xwayland
+    # Qt Wayland platform plugin with shell integrations (xdg-shell). Required by Maia itself
+    # (it runs as a native Wayland client) and by Qt applications started in the session
+    # (QT_QPA_PLATFORM="wayland;xcb"), which would otherwise fall back to Xwayland.
+    sudo apt install -y --no-install-recommends --no-install-suggests qt6-wayland
+    # kwin aurorae engine libraries
+    sudo apt install -y --no-install-recommends --no-install-suggests kwin-common
+    # kwin aurorae qml-s data files
+    sudo apt install -y --no-install-recommends --no-install-suggests kwin-data
+    # Aurorae (SVG window decorations, engine v2; the decorations of the frontends, e.g. XPLuna's XBoomer)
+    sudo apt install -y --no-install-recommends --no-install-suggests kwin-style-aurorae
+    # Oxygen window decoration (the Maia frontend's default)
+    sudo apt install -y --no-install-recommends --no-install-suggests kwin-decoration-oxygen
+    # kwriteconfig6: how the appearance service writes kwinrc
+    sudo apt install -y --no-install-recommends --no-install-suggests libkf6config-bin
+    sudo apt install -y --no-install-recommends --no-install-suggests kwin-addons
+    # The "Maia (Wayfire)" session: the Wayfire compositor, and wpctl for the volume keys of its
+    # wayfire.ini (WirePlumber)
+    sudo apt install -y --no-install-recommends --no-install-suggests wayfire
+    sudo apt install -y --no-install-recommends --no-install-suggests wireplumber
+
+    # Ubuntu 24.10
+    # additional dependencies for kwin
+    # sudo apt install -y libkf5globalaccel-bin breeze libkf5kcmutils5
+
+    # Ubuntu 26.04
+    sudo apt install -y kglobalacceld breeze libkf6kcmutils-bin
+    # Qt platform theme plugin for KDE sessions. With KDE_FULL_SESSION and KDE_SESSION_VERSION set
+    # (run_maia_kwin.sh, run_maia_wayfire.sh) Qt selects the KDE theme, and without this plugin kwin_wayland crashes
+    # at startup on Ubuntu (Kubuntu has it preinstalled)
+    sudo apt install -y --no-install-recommends --no-install-suggests plasma-integration
+
+
+
+
+    # INSTALL MAIA
+    sudo apt install -y libqt6scxml6
+    sudo apt install -y libqt6websockets6
+    sudo apt install -y qml6-module-qtquick-controls
+    sudo apt install -y qml6-module-qtcore
+    sudo apt install -y qml6-module-qtquick-effects
+    sudo apt install -y libqt6svg6
+    # Qt SVG image format and icon engine plugins (without them QML Image cannot load .svg files)
+    sudo apt install -y qt6-svg-plugins
+    sudo apt install -y qml6-module-qtquick-shapes
+    # Wayland layer-shell QML module (org.kde.layershell): window layers and anchoring to screen edges
+    sudo apt install -y --no-install-recommends --no-install-suggests qml6-module-org-kde-layershell
+    # Sound of the kitchen timer in the Lumen frontend (QtMultimedia QML module and the alarm sound)
+    sudo apt install -y qml6-module-qtmultimedia sound-theme-freedesktop
+
+    sudo apt install -y libkf6pulseaudioqt5
+else
+    echo "Packages not installed (--no-packages)"
 fi
-
-# Install kwin_wayland (compositor) and Xwayland (compatibility with X11-only applications)
-# kwin (-y option automatically confirms the installation)
-sudo apt install -y --no-install-recommends --no-install-suggests kwin-wayland
-sudo apt install -y --no-install-recommends --no-install-suggests xwayland
-# Qt Wayland platform plugin with shell integrations (xdg-shell). Required by Maia itself
-# (it runs as a native Wayland client) and by Qt applications started in the session
-# (QT_QPA_PLATFORM="wayland;xcb"), which would otherwise fall back to Xwayland.
-sudo apt install -y --no-install-recommends --no-install-suggests qt6-wayland
-# kwin aurorae engine libraries
-sudo apt install -y --no-install-recommends --no-install-suggests kwin-common
-# kwin aurorae qml-s data files
-sudo apt install -y --no-install-recommends --no-install-suggests kwin-data
-# Aurorae (SVG window decorations, engine v2; the decorations of the frontends, e.g. XPLuna's XBoomer)
-sudo apt install -y --no-install-recommends --no-install-suggests kwin-style-aurorae
-# Oxygen window decoration (the Maia frontend's default)
-sudo apt install -y --no-install-recommends --no-install-suggests kwin-decoration-oxygen
-# kwriteconfig6: how the appearance service writes kwinrc
-sudo apt install -y --no-install-recommends --no-install-suggests libkf6config-bin
-sudo apt install -y --no-install-recommends --no-install-suggests kwin-addons
-# The "Maia (Wayfire)" session: the Wayfire compositor, and wpctl for the volume keys of its
-# wayfire.ini (WirePlumber)
-sudo apt install -y --no-install-recommends --no-install-suggests wayfire
-sudo apt install -y --no-install-recommends --no-install-suggests wireplumber
-
-# Ubuntu 24.10
-# additional dependencies for kwin
-# sudo apt install -y libkf5globalaccel-bin breeze libkf5kcmutils5
-
-# Ubuntu 26.04
-sudo apt install -y kglobalacceld breeze libkf6kcmutils-bin
-# Qt platform theme plugin for KDE sessions. With KDE_FULL_SESSION and KDE_SESSION_VERSION set
-# (run_maia_kwin.sh, run_maia_wayfire.sh) Qt selects the KDE theme, and without this plugin kwin_wayland crashes
-# at startup on Ubuntu (Kubuntu has it preinstalled)
-sudo apt install -y --no-install-recommends --no-install-suggests plasma-integration
-
-
-
-
-# INSTALL MAIA
-sudo apt install -y libqt6scxml6
-sudo apt install -y libqt6websockets6
-sudo apt install -y qml6-module-qtquick-controls
-sudo apt install -y qml6-module-qtcore
-sudo apt install -y qml6-module-qtquick-effects
-sudo apt install -y libqt6svg6
-# Qt SVG image format and icon engine plugins (without them QML Image cannot load .svg files)
-sudo apt install -y qt6-svg-plugins
-sudo apt install -y qml6-module-qtquick-shapes
-# Wayland layer-shell QML module (org.kde.layershell): window layers and anchoring to screen edges
-sudo apt install -y --no-install-recommends --no-install-suggests qml6-module-org-kde-layershell
-# Sound of the kitchen timer in the Lumen frontend (QtMultimedia QML module and the alarm sound)
-sudo apt install -y qml6-module-qtmultimedia sound-theme-freedesktop
-
-sudo apt install -y libkf6pulseaudioqt5
 
 
 
