@@ -212,7 +212,14 @@ Item {
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontBody
             selectByMouse: true
+            // The selection stays while the menu of the field is open
+            persistentSelection: true
             clip: true
+
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                onTapped: eventPoint => bar.explorer.popupTextMenu(input, eventPoint)
+            }
 
             onAccepted: {
                 const target = Explorer.fromLocation(text)
@@ -264,6 +271,14 @@ Item {
         verticalAlignment: TextInput.AlignVCenter
         placeholderText: bar.tab ? qsTr("Search %1").arg(bar.tab.isFolder ? bar.tab.title : Explorer.displayName(Files.homePath)) : ""
         Accessible.name: qsTr("Search")
+
+        selectByMouse: true
+        persistentSelection: true
+
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            onTapped: eventPoint => bar.explorer.popupTextMenu(field, eventPoint)
+        }
 
         // The search waits for a short pause in typing
         onTextEdited: searchDelay.restart()

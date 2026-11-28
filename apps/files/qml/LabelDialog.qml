@@ -9,6 +9,8 @@ ModalDialog {
     id: dialog
 
     property var bookmark: ({})
+    // The window (its menus)
+    property var explorer: null
 
     signal accepted(var bookmark, string label)
 
@@ -65,8 +67,17 @@ ModalDialog {
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontBody
                 selectByMouse: true
+                persistentSelection: true
                 clip: true
                 onAccepted: dialog.accept()
+
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onTapped: eventPoint => {
+                        if (dialog.explorer)
+                            dialog.explorer.popupTextMenu(field, eventPoint)
+                    }
+                }
                 Keys.onEscapePressed: {
                     dialog.close()
                     dialog.dismissed()

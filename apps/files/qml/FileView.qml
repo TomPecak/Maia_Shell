@@ -1081,8 +1081,14 @@ FocusScope {
         font.family: Theme.fontFamily
         font.pixelSize: centered ? Theme.fontCaption + 1 : Theme.fontBody
         selectByMouse: true
+        persistentSelection: true
         clip: true
         text: entryName
+
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            onTapped: eventPoint => view.explorer.popupTextMenu(field, eventPoint)
+        }
 
         function finish(accept) {
             if (done)

@@ -341,6 +341,33 @@ Window {
 
     readonly property var separator: ({ separator: true })
 
+    // A text field has the keyboard (the address, the search, a rename, a dialog's field)
+    readonly property bool typing: activeFocusItem !== null
+                                   && (activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit)
+
+    // The menu of a text field (TextInput, TextField), as every text field of a desktop has it
+    function textMenu(field) {
+        const selected = field.selectedText.length > 0
+        const editable = !field.readOnly
+        return [
+            { text: qsTr("Undo"), icon: "edit-undo-symbolic", shortcut: "Ctrl+Z", enabled: editable && field.canUndo, action: () => field.undo() },
+            separator,
+            { text: qsTr("Cut"), icon: "edit-cut-symbolic", shortcut: "Ctrl+X", enabled: editable && selected, action: () => field.cut() },
+            { text: qsTr("Copy"), icon: "edit-copy-symbolic", shortcut: "Ctrl+C", enabled: selected, action: () => field.copy() },
+            { text: qsTr("Paste"), icon: "edit-paste-symbolic", shortcut: "Ctrl+V", enabled: editable && field.canPaste, action: () => field.paste() },
+            { text: qsTr("Delete"), icon: "edit-delete-symbolic", enabled: editable && selected,
+              action: () => field.remove(field.selectionStart, field.selectionEnd) },
+            separator,
+            { text: qsTr("Select all"), icon: "edit-select-all-symbolic", shortcut: "Ctrl+A", enabled: field.text.length > 0,
+              action: () => field.selectAll() }
+        ]
+    }
+
+    function popupTextMenu(field, eventPoint) {
+        const position = field.mapToItem(null, eventPoint.position.x, eventPoint.position.y)
+        popupMenu(textMenu(field), position.x, position.y)
+    }
+
     function newMenu() {
         return [
             { text: qsTr("Folder"), icon: "folder-new-symbolic", shortcut: "Ctrl+Shift+N", action: () => newFolder() },
@@ -594,7 +621,10 @@ Window {
     Shortcut { sequence: "Ctrl+W"; onActivated: explorer.closeTab(explorer.currentIndex) }
     Shortcut { sequences: ["Ctrl+Tab"]; onActivated: explorer.currentIndex = (explorer.currentIndex + 1) % explorer.tabs.length }
     Shortcut { sequences: ["Ctrl+Shift+Tab", "Ctrl+Backtab"]; onActivated: explorer.currentIndex = (explorer.currentIndex + explorer.tabs.length - 1) % explorer.tabs.length }
-    Shortcut { sequences: ["Alt+Left", "Backspace"]; onActivated: explorer.currentTab.goBack() }
+    // The shortcuts of files and of the view are not the text fields': while one has the focus
+    // (the address, the search, a rename), Ctrl+C, Ctrl+V, Delete, Backspace… edit its text
+    Shortcut { sequence: "Alt+Left"; onActivated: explorer.currentTab.goBack() }
+    Shortcut { sequence: "Backspace"; enabled: !explorer.typing; onActivated: explorer.currentTab.goBack() }
     Shortcut { sequence: "Alt+Right"; onActivated: explorer.currentTab.goForward() }
     Shortcut { sequence: "Alt+Up"; onActivated: explorer.currentTab.goUp() }
     Shortcut { sequences: ["F5", "Ctrl+R"]; onActivated: explorer.refresh() }
@@ -603,13 +633,13 @@ Window {
     Shortcut { sequence: "Ctrl+Shift+N"; onActivated: explorer.newFolder() }
     Shortcut { sequence: "Ctrl+Shift+D"; onActivated: Theme.setDark(!Theme.dark) }
     Shortcut { sequence: "Ctrl+H"; onActivated: explorer.currentTab.showHidden = !explorer.currentTab.showHidden }
-    Shortcut { sequence: "Ctrl+A"; onActivated: explorer.currentTab.selectAll() }
-    Shortcut { sequence: "Ctrl+C"; onActivated: explorer.copySelection(false) }
-    Shortcut { sequence: "Ctrl+X"; onActivated: explorer.copySelection(true) }
-    Shortcut { sequence: "Ctrl+V"; onActivated: explorer.paste() }
-    Shortcut { sequence: "Delete"; onActivated: explorer.deleteSelection() }
-    Shortcut { sequence: "Shift+Delete"; onActivated: explorer.deleteSelection() }
-    Shortcut { sequence: "F2"; onActivated: explorer.renameSelection() }
+    Shortcut { sequence: "Ctrl+A"; enabled: !explorer.typing; onActivated: explorer.currentTab.selectAll() }
+    Shortcut { sequence: "Ctrl+C"; enabled: !explorer.typing; onActivated: explorer.copySelection(false) }
+    Shortcut { sequence: "Ctrl+X"; enabled: !explorer.typing; onActivated: explorer.copySelection(true) }
+    Shortcut { sequence: "Ctrl+V"; enabled: !explorer.typing; onActivated: explorer.paste() }
+    Shortcut { sequence: "Delete"; enabled: !explorer.typing; onActivated: explorer.deleteSelection() }
+    Shortcut { sequence: "Shift+Delete"; enabled: !explorer.typing; onActivated: explorer.deleteSelection() }
+    Shortcut { sequence: "F2"; enabled: !explorer.typing; onActivated: explorer.renameSelection() }
     Shortcut { sequence: "Alt+Return"; onActivated: explorer.detailsPaneVisible = true }
     Shortcut { sequence: "Alt+Shift+P"; onActivated: explorer.detailsPaneVisible = !explorer.detailsPaneVisible }
     Shortcut { sequence: "Ctrl+Shift+2"; onActivated: explorer.setView("large") }
@@ -978,6 +1008,7 @@ Window {
     LabelDialog {
         id: labelDialog
 
+        explorer: explorer
         anchors.fill: parent
         z: 95
         onAccepted: (bookmark, label) => Files.renameBookmark(bookmark.id, label, error => {
