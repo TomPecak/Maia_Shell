@@ -7,6 +7,7 @@
 #include <QIcon>
 #include <QLocale>
 #include <QMimeData>
+#include <QPalette>
 #include <QQmlEngine>
 #include <QUrl>
 
@@ -248,6 +249,29 @@ QString Explorer::formatRelative(double ms) const
 }
 
 // --- Icons ---
+
+// The application's palette by the window's theme: the KDE icon engine takes the text and accent
+// colours of Breeze's icons from it, so the icons suit the background whatever the user's colour
+// scheme (the prototype's rule)
+void Explorer::setDarkIcons(bool dark)
+{
+    const QColor background = dark ? QColor(0x23, 0x23, 0x26) : QColor(0xfc, 0xfc, 0xfc);
+    const QColor text = dark ? QColor(0xfc, 0xfc, 0xfc) : QColor(0x23, 0x26, 0x29);
+    QPalette palette;
+    palette.setColor(QPalette::Window, background);
+    palette.setColor(QPalette::Base, background);
+    palette.setColor(QPalette::WindowText, text);
+    palette.setColor(QPalette::Text, text);
+    palette.setColor(QPalette::ButtonText, text);
+    palette.setColor(QPalette::Highlight, QColor(0x3d, 0xae, 0xe9));
+    palette.setColor(QPalette::Accent, QColor(0x3d, 0xae, 0xe9));
+    QGuiApplication::setPalette(palette);
+    m_iconCache.clear();
+    if (m_darkIcons == dark)
+        return;
+    m_darkIcons = dark;
+    Q_EMIT darkIconsChanged();
+}
 
 QString Explorer::fileIcon(const QString &iconName, const QString &genericIconName, bool isDir) const
 {

@@ -6,6 +6,7 @@
 // (works offscreen); --dark / --light override the theme for that.
 
 #include "FrontendModules.hpp"
+#include "IconProvider.h"
 #include "MaiaPaths.hpp"
 #include "SingleInstance.h"
 
@@ -83,6 +84,8 @@ int main(int argc, char *argv[])
     QQmlApplicationEngine engine;
     // Last, after QML_IMPORT_PATH: a build's modules can be tried with an installed Maia
     engine.setImportPathList(engine.importPathList() << QStringLiteral(MAIA_QML_INSTALL_DIR));
+
+    engine.addImageProvider(QStringLiteral("icon"), new IconProvider);
 
     FrontendModules frontendModules;
     if (!frontendModules.registerForFile(engine, frontendShell())) {

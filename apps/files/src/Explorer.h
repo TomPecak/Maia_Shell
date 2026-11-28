@@ -37,6 +37,8 @@ class Explorer : public QObject
     // The paths on the clipboard (files copied or cut here or in another file manager)
     Q_PROPERTY(QStringList clipboardPaths READ clipboardPaths NOTIFY clipboardChanged)
     Q_PROPERTY(bool clipboardCut READ clipboardCut NOTIFY clipboardChanged)
+    // The icons of the theme are coloured for a dark window (IconProvider: the application's palette)
+    Q_PROPERTY(bool darkIcons READ darkIcons WRITE setDarkIcons NOTIFY darkIconsChanged)
     // The engine's Files (Maia.Files), set by Main.qml before the first window
     Q_PROPERTY(MaiaFiles::Files *files READ files WRITE setFiles NOTIFY revisionChanged)
 
@@ -52,6 +54,8 @@ public:
     QStringList clipboardPaths() const { return m_clipboardPaths; }
     bool clipboardCut() const { return m_clipboardCut; }
     MaiaFiles::Files *files() const { return m_files; }
+    bool darkIcons() const { return m_darkIcons; }
+    void setDarkIcons(bool dark);
     void setFiles(MaiaFiles::Files *files);
 
     // --- Locations ---
@@ -85,6 +89,7 @@ public:
 Q_SIGNALS:
     void revisionChanged();
     void clipboardChanged();
+    void darkIconsChanged();
 
 private:
     void bump();
@@ -95,5 +100,6 @@ private:
     int m_revision = 0;
     QStringList m_clipboardPaths;
     bool m_clipboardCut = false;
+    bool m_darkIcons = false;
     mutable QHash<QString, QString> m_iconCache;
 };

@@ -1,18 +1,15 @@
 import QtQuick
-import org.kde.kirigami as Kirigami
 
-// An icon of the user's icon theme (files, folders, places, applications). Drawn by Kirigami with
-// the window's colours (Kirigami.Theme set from Lumen's theme in FileExplorerWindow): Breeze's
-// icons paint parts in the colour scheme's text and accent colours, which a plain IconImage
-// draws black, invisible on the dark theme.
-Kirigami.Icon {
+// An icon of the user's icon theme (files, folders, places, drives), through the program's icon
+// provider (src/IconProvider.h): Breeze's icons coloured for Lumen's light or dark theme.
+Image {
     property string iconName
     property int size: 16
 
     width: size
     height: size
-    implicitWidth: size
-    implicitHeight: size
-    source: iconName
-    fallback: "unknown"
+    sourceSize: Qt.size(size, size)
+    source: iconName.length > 0 ? "image://icon/" + iconName + (Explorer.darkIcons ? "?dark" : "?light") : ""
+    asynchronous: false
+    smooth: true
 }

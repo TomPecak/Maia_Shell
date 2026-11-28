@@ -48,6 +48,7 @@ qt_add_qml_module(maia-files
     SOURCES
         src/Explorer.h src/Explorer.cpp
         src/SingleInstance.h src/SingleInstance.cpp
+        src/IconProvider.h
 )
 
 target_include_directories(maia-files PRIVATE src)

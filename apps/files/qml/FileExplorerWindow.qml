@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import org.kde.kirigami as Kirigami
 
 import LumenFrontend
 import Maia.Apps
@@ -610,18 +609,6 @@ Window {
         radius: explorer.cornerRadius
         color: Theme.windowChrome
 
-        // The icons of the theme (FileIcon) are coloured with Lumen's colours, not the system's
-        Kirigami.Theme.inherit: false
-        Kirigami.Theme.colorSet: Kirigami.Theme.View
-        Kirigami.Theme.textColor: Theme.textPrimary
-        Kirigami.Theme.disabledTextColor: Theme.textTertiary
-        Kirigami.Theme.backgroundColor: Theme.windowContent
-        Kirigami.Theme.alternateBackgroundColor: Theme.windowToolbar
-        Kirigami.Theme.highlightColor: Theme.accent
-        Kirigami.Theme.highlightedTextColor: Theme.onAccent
-        Kirigami.Theme.positiveTextColor: "#27ae60"
-        Kirigami.Theme.neutralTextColor: "#f67400"
-        Kirigami.Theme.negativeTextColor: Theme.critical
 
         Behavior on color { ColorAnimation { duration: Theme.durationNormal } }
 
@@ -906,6 +893,13 @@ Window {
                 }
             }
         }
+    }
+
+    // The icons of the theme follow Lumen's light / dark (IconProvider, the prototype's rule)
+    Binding {
+        target: Explorer
+        property: "darkIcons"
+        value: Theme.dark
     }
 
     // --- Questions ---
