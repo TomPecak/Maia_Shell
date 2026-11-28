@@ -96,7 +96,7 @@ if [ ! -x "${MAIA_SESSION_SERVICE}" ]; then
     echo "[ERROR] Nie znaleziono maia-session-service obok ${BIN_DIR} (MAIA_SESSION_SERVICE wskazuje go jawnie)" >&2
     exit 1
 fi
-for service in windows network appearance power notifications tray; do
+for service in windows network appearance power notifications tray files; do
     variable="MAIA_$(echo "${service}" | tr '[:lower:]' '[:upper:]')_SERVICE"
     if [ -z "${!variable}" ]; then
         found="$(find_program "maia-${service}-service")"

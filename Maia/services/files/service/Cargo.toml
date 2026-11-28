@@ -1,0 +1,38 @@
+[package]
+name = "maia-files-service"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+description = "Maia files service: folders, search, places, drives, the trash and file operations (Cap'n Proto)"
+publish = false
+
+[lib]
+name = "maia_files"
+path = "src/lib.rs"
+
+[[bin]]
+name = "maia-files-service"
+path = "src/main.rs"
+
+[dependencies]
+capnp = "0.27.2"
+capnp-rpc = "0.27.1"
+futures = "0.3.34"
+tokio = { version = "1.54", features = ["rt", "net", "io-util", "macros", "signal", "time", "sync"] }
+tokio-util = { version = "0.7.20", features = ["compat"] }
+# The XDG folders (Documents, Downloads…)
+dirs = "7.0.0"
+# Changes of folders (inotify)
+notify = "8.2.0"
+# The freedesktop.org trash
+trash = "5.2.9"
+# shared-mime-info: the types' names and the globs
+roxmltree = "0.21"
+glob = "0.3"
+# access() and statvfs() without unsafe code
+rustix = { version = "1.1", features = ["fs"] }
+# A copy keeps the time of the original
+filetime = "0.2.29"
+
+[build-dependencies]
+capnpc = "0.27.0"
