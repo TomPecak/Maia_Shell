@@ -13,7 +13,7 @@
 //! the administrator's password) are local tasks that never hold a borrow across an await.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -23,7 +23,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::manifest::{Compositor, GiveUpAction, Manifest, Process, Ready, Restart};
-use crate::model::{ChildKind, ChildState, ChildView, EndAction, Ending, ErrorCode, Initiator, Outcome, Request, State};
+use crate::model::{AppStart, AppView, ChildKind, ChildState, ChildView, EndAction, Ending, ErrorCode, Initiator, Outcome, Request, State};
 use crate::policy::{Decision, History};
 use crate::power::{Action, Power, PowerError, PowerSignal};
 use crate::procs::{self, Environment, Exit, Output, Pid};
@@ -43,12 +43,16 @@ const ACTIVATION_VARIABLES: [&str; 18] = [
 
 const TOOL_TIMEOUT: Duration = Duration::from_secs(10);
 const KILL_GRACE: Duration = Duration::from_secs(2);
+/// How long the applications have to end when the session ends
+const APPS_STOP_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub enum Event {
     RestartDue { index: usize, generation: u64 },
     CompositorReady(Vec<(String, String)>),
     ReadyTimeout,
     Request(Request, oneshot::Sender<Outcome>),
+    /// startApp: the application, or why it was not started
+    StartApp(AppStart, oneshot::Sender<Result<AppView, Outcome>>),
     /// The end sequence has finished: leave with this exit code
     Exit(i32),
 }
@@ -97,6 +101,9 @@ pub struct Session {
     /// A power off or reboot waits for logind (maybe for the password)
     pending_power: bool,
     signals_received: u32,
+    /// The applications started with startApp, by the pid the session started
+    apps: BTreeMap<Pid, AppView>,
+    next_app: u64,
 }
 
 pub type SessionRef = Rc<RefCell<Session>>;
@@ -161,6 +168,8 @@ impl Session {
             ending: None,
             pending_power: false,
             signals_received: 0,
+            apps: BTreeMap::new(),
+            next_app: 1,
         }))
     }
 
@@ -459,6 +468,12 @@ fn reaped(session: &SessionRef, exits: Vec<(Pid, Exit)>) {
             procs::signal_group(pid, libc::SIGTERM);
             ended(session, index, exit.describe(), exit.success());
         }
+        let app = session.borrow_mut().apps.remove(&pid);
+        if let Some(app) = app {
+            log(format!("application {} (pid {pid}) ended: {}", app.app_id, exit.describe()));
+            let hub = session.borrow().hub.clone();
+            Hub::app_ended(&hub, app.instance, &exit.describe());
+        }
         let waiter = session.borrow_mut().waiters.remove(&pid);
         if let Some(waiter) = waiter {
             let _ = waiter.send(exit);
@@ -693,7 +708,78 @@ pub fn end(session: &SessionRef, ending: Ending, code: i32) {
     });
 }
 
+// --- Applications ---
+
+/// Starts an application in the session's environment (startApp)
+fn start_app(session: &SessionRef, start: AppStart) -> Result<AppView, Outcome> {
+    let (env, hub) = {
+        let this = session.borrow();
+        if this.state != State::Running {
+            return Err(Outcome::error(ErrorCode::Busy, "the session is not running"));
+        }
+        let mut env = this.child_env(None);
+        // The token of this start only
+        env.remove("XDG_ACTIVATION_TOKEN");
+        env.remove("DESKTOP_STARTUP_ID");
+        env.extend(start.environment.iter().cloned());
+        (env, this.hub.clone())
+    };
+    let Some(first) = start.command.first() else {
+        return Err(Outcome::error(ErrorCode::Failed, "no command"));
+    };
+    let Some(program) = procs::find_program(first, env.get("PATH").map(String::as_str)) else {
+        return Err(Outcome::error(ErrorCode::NotFound, format!("{first} is not installed")));
+    };
+    let directory = Some(start.working_directory.as_str())
+        .filter(|d| !d.is_empty() && std::path::Path::new(d).is_dir())
+        .or(env.get("HOME").map(String::as_str))
+        .map(std::path::PathBuf::from);
+    // Applications write a lot that is of no use in the session's log
+    let name = format!("app {}", start.app_id);
+    let pid = procs::spawn_in(&name, &program, &start.command[1..], &env, Output::Discard, directory.as_deref())
+        .map_err(|error| Outcome::error(ErrorCode::Failed, format!("{program}: {error}")))?;
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let app = {
+        let mut this = session.borrow_mut();
+        let instance = this.next_app;
+        this.next_app += 1;
+        let app = AppView { instance, app_id: start.app_id.clone(), pid: pid as u32, started };
+        this.apps.insert(pid, app.clone());
+        app
+    };
+    log(format!("started application {} (pid {pid})", start.app_id));
+    Hub::app_started(&hub, app.clone());
+    Ok(app)
+}
+
+/// The applications are asked to end (SIGTERM to their groups) while the shell, the services and
+/// the compositor still run, and waited for a moment; what remains is killed
+async fn stop_apps(session: &SessionRef) {
+    let pids: Vec<Pid> = session.borrow().apps.keys().copied().collect();
+    if pids.is_empty() {
+        return;
+    }
+    log(format!("asking {} applications to end", pids.len()));
+    let waits: Vec<_> = pids.iter().map(|pid| wait_for(session, *pid)).collect();
+    for pid in &pids {
+        procs::signal_group(*pid, libc::SIGTERM);
+    }
+    let all = join_all(waits.into_iter().map(|exited| async move {
+        let _ = exited.await;
+    }));
+    if tokio::time::timeout(APPS_STOP_TIMEOUT, all).await.is_err() {
+        for pid in session.borrow().apps.keys() {
+            procs::signal_group(*pid, libc::SIGKILL);
+        }
+    }
+}
+
 async fn end_sequence(session: &SessionRef) {
+    // 0. The applications, while everything they may still talk to runs
+    stop_apps(session).await;
     let kinds: Vec<(usize, ChildKind, bool)> = session
         .borrow()
         .children
@@ -834,6 +920,9 @@ pub async fn run(config: Config, listener: tokio::net::UnixListener, hub: HubRef
                     }
                 }
                 Event::Request(request_, reply) => request(&session, request_, reply),
+                Event::StartApp(start, reply) => {
+                    let _ = reply.send(start_app(&session, start));
+                }
                 Event::Exit(code) => return code,
             },
             Some(signal) = power_queue.recv() => power_signal(&session, signal),

@@ -116,6 +116,22 @@ struct Variable {
   value @1 :Text;
 }
 
+# An application the session started (startApp), while it runs
+struct App {
+  instance @0 :UInt64;    # unique in the session: one start of an application
+  appId @1 :Text;         # its desktop entry id ("org.kde.kate.desktop")
+  pid @2 :UInt32;         # the process the session started (it leads its own process group)
+  started @3 :Int64;      # ms since 1970
+}
+
+interface AppsListener {
+  snapshot @0 (apps :List(App));
+  started @1 (app :App);
+  # exit: "exit code 0", "signal 9 (SIGKILL)"; for logs. An application that hands its files to
+  # one already running ends at once: its instance ends, the other one goes on
+  ended @2 (instance :UInt64, exit :Text);
+}
+
 interface SessionListener {
   snapshot @0 (state :State, ending :Ending, capabilities :Capabilities, children :List(Child));
   stateChanged @1 (state :State, ending :Ending);
@@ -133,6 +149,16 @@ interface SessionService {
   # Internal: called by `maia-session-service --compositor-ready`, which the compositor starts
   # once its display is up; environment carries WAYLAND_DISPLAY, DISPLAY, XAUTHORITY, …
   compositorReady @3 (environment :List(Variable)) -> ();
+
+  # Starts an application of the session (for maia-apps-service, which knows what to start): the
+  # command as it is (an absolute program first), in the session's environment with `environment`
+  # on top (XDG_ACTIVATION_TOKEN), in `workingDirectory` ("": the home folder), in its own process
+  # group, its output discarded. It is on the list of applications (watchApps) until it ends, and
+  # asked to end first when the session ends. busy while the session is not running.
+  startApp @4 (appId :Text, command :List(Text), environment :List(Variable), workingDirectory :Text)
+      -> (result :Result, app :App);
+  # The applications the session started, then every start and end
+  watchApps @5 (listener :AppsListener) -> (subscription :Subscription);
 }
 
 interface SessionControl {

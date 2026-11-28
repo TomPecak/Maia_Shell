@@ -17,15 +17,20 @@ use futures::AsyncReadExt;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::compat::TokioAsyncReadCompatExt;
 
-use crate::model::{ChildKind, ChildState, ChildView, EndAction, Ending, ErrorCode, Info, Initiator, Outcome, Request, State, View};
+use crate::model::{
+    AppStart, AppView, ChildKind, ChildState, ChildView, EndAction, Ending, ErrorCode, Info, Initiator, Outcome, Request, State, View,
+};
 use crate::power::{Ability, Action, Capabilities};
 use crate::session::Event;
-use crate::session_capnp::{self as s, session_control, session_listener, session_service, subscription};
+use crate::session_capnp::{self as s, apps_listener, session_control, session_listener, session_service, subscription};
 
 pub struct Hub {
     view: View,
     info: Info,
     listeners: Vec<(u64, session_listener::Client)>,
+    /// The applications the session started, and who follows them
+    apps: Vec<AppView>,
+    app_listeners: Vec<(u64, apps_listener::Client)>,
     next_listener: u64,
 }
 
@@ -37,6 +42,8 @@ impl Hub {
             view: View { state: State::Starting, ending: None, capabilities: Capabilities::NONE, children: Vec::new() },
             info,
             listeners: Vec::new(),
+            apps: Vec::new(),
+            app_listeners: Vec::new(),
             next_listener: 0,
         }))
     }
@@ -114,6 +121,44 @@ impl Hub {
 
     fn remove_listener(&mut self, id: u64) {
         self.listeners.retain(|(other, _)| *other != id);
+        self.app_listeners.retain(|(other, _)| *other != id);
+    }
+
+    pub fn app_started(hub: &HubRef, app: AppView) {
+        let mut this = hub.borrow_mut();
+        this.apps.push(app.clone());
+        for (id, listener) in &this.app_listeners {
+            let mut request = listener.started_request();
+            write_app(request.get().init_app(), &app);
+            deliver(hub, *id, request.send().promise);
+        }
+    }
+
+    pub fn app_ended(hub: &HubRef, instance: u64, exit: &str) {
+        let mut this = hub.borrow_mut();
+        this.apps.retain(|a| a.instance != instance);
+        for (id, listener) in &this.app_listeners {
+            let mut request = listener.ended_request();
+            request.get().set_instance(instance);
+            request.get().set_exit(exit);
+            deliver(hub, *id, request.send().promise);
+        }
+    }
+
+    fn add_app_listener(hub: &HubRef, client: apps_listener::Client) -> u64 {
+        let mut this = hub.borrow_mut();
+        this.next_listener += 1;
+        let id = this.next_listener;
+        let mut request = client.snapshot_request();
+        {
+            let mut list = request.get().init_apps(this.apps.len() as u32);
+            for (i, app) in this.apps.iter().enumerate() {
+                write_app(list.reborrow().get(i as u32), app);
+            }
+        }
+        deliver(hub, id, request.send().promise);
+        this.app_listeners.push((id, client));
+        id
     }
 }
 
@@ -191,6 +236,13 @@ fn write_child(mut builder: s::child::Builder, child: &ChildView) {
     builder.set_pid(child.pid);
     builder.set_restarts(child.restarts);
     builder.set_last_exit(&child.last_exit);
+}
+
+fn write_app(mut builder: s::app::Builder, app: &AppView) {
+    builder.set_instance(app.instance);
+    builder.set_app_id(&app.app_id);
+    builder.set_pid(app.pid);
+    builder.set_started(app.started);
 }
 
 fn write_result(mut builder: s::result::Builder, outcome: &Outcome) {
@@ -280,6 +332,51 @@ impl session_service::Server for SessionService {
             environment.push((variable.get_name()?.to_string()?, variable.get_value()?.to_string()?));
         }
         let _ = self.events.send(Event::CompositorReady(environment));
+        Ok(())
+    }
+
+    async fn start_app(
+        self: Rc<Self>,
+        params: session_service::StartAppParams,
+        mut results: session_service::StartAppResults,
+    ) -> Result<(), capnp::Error> {
+        let params = params.get()?;
+        let mut start = AppStart {
+            app_id: params.get_app_id()?.to_string()?,
+            command: Vec::new(),
+            environment: Vec::new(),
+            working_directory: params.get_working_directory()?.to_string()?,
+        };
+        for word in params.get_command()? {
+            start.command.push(word?.to_string()?);
+        }
+        for variable in params.get_environment()? {
+            start.environment.push((variable.get_name()?.to_string()?, variable.get_value()?.to_string()?));
+        }
+        let (reply, answer) = oneshot::channel();
+        let answer = if self.events.send(Event::StartApp(start, reply)).is_ok() {
+            answer.await.unwrap_or_else(|_| Err(Outcome::error(ErrorCode::Busy, "the session is ending")))
+        } else {
+            Err(Outcome::error(ErrorCode::Busy, "the session is ending"))
+        };
+        match answer {
+            Ok(app) => {
+                write_result(results.get().init_result(), &Outcome::ok());
+                write_app(results.get().init_app(), &app);
+            }
+            Err(outcome) => write_result(results.get().init_result(), &outcome),
+        }
+        Ok(())
+    }
+
+    async fn watch_apps(
+        self: Rc<Self>,
+        params: session_service::WatchAppsParams,
+        mut results: session_service::WatchAppsResults,
+    ) -> Result<(), capnp::Error> {
+        let listener = params.get()?.get_listener()?;
+        let id = Hub::add_app_listener(&self.hub, listener);
+        results.get().set_subscription(capnp_rpc::new_client(SubscriptionImpl { hub: Rc::downgrade(&self.hub), id }));
         Ok(())
     }
 }

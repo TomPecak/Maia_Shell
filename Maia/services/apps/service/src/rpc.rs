@@ -20,6 +20,7 @@ use crate::desktop::DesktopEntry;
 use crate::index::{self, Dirs, Index};
 use crate::launch;
 use crate::mimeapps;
+use crate::starter::Starter;
 
 /// Changes of the directories are gathered for this long (an installation writes many files)
 const SETTLE: Duration = Duration::from_millis(300);
@@ -193,11 +194,12 @@ impl subscription::Server for Handle {
 
 pub struct Service {
     hub: Rc<Hub>,
+    starter: Rc<Starter>,
 }
 
 impl Service {
-    pub fn client(hub: Rc<Hub>) -> app_service::Client {
-        capnp_rpc::new_client(Service { hub })
+    pub fn client(hub: Rc<Hub>, starter: Rc<Starter>) -> app_service::Client {
+        capnp_rpc::new_client(Service { hub, starter })
     }
 }
 
@@ -269,10 +271,13 @@ impl app_service::Server for Service {
     async fn launch(self: Rc<Self>, params: app_service::LaunchParams, mut results: app_service::LaunchResults) -> Result<(), capnp::Error> {
         let params = params.get()?;
         let (id, uris, token) = (text(params.get_app())?, texts(params.get_uris())?, text(params.get_activation_token())?);
-        let index = self.hub.index();
-        let outcome = match index.get(&id) {
-            Some(app) => launch::launch(app, &uris, &token),
+        let prepared = match self.hub.index().get(&id) {
+            Some(app) => launch::prepare(app, &uris, &token),
             None => Err(format!("“{id}” is not installed")),
+        };
+        let outcome = match prepared {
+            Ok(starts) => self.starter.start(starts).await,
+            Err(error) => Err(error),
         };
         write_result(results.get().init_result(), &outcome);
         Ok(())
@@ -307,12 +312,17 @@ impl app_service::Server for Service {
                 Err(error) => errors.push(error),
             }
         }
+        let mut starts = Vec::new();
         for id in order {
             if let Some(app) = index.get(&id) {
-                if let Err(error) = launch::launch(app, &by_app[&id], &token) {
-                    errors.push(error);
+                match launch::prepare(app, &by_app[&id], &token) {
+                    Ok(mut more) => starts.append(&mut more),
+                    Err(error) => errors.push(error),
                 }
             }
+        }
+        if let Err(error) = self.starter.start(starts).await {
+            errors.push(error);
         }
         let outcome = if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) };
         write_result(results.get().init_result(), &outcome);

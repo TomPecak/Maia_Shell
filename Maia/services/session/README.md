@@ -63,9 +63,28 @@ No report within `ready_timeout` (20 s): the session ends with a message in the 
   that is the outer session's). They and the session's variables are exported to D-Bus activation
   (and to systemd --user, outside test mode) before anything else starts.
 
+## Applications
+
+The session starts the user's applications; maia-apps-service only decides what to start
+(desktop entries, Exec= with the files, the terminal) and asks for it with `startApp`:
+
+```text
+  file manager ──Apps.open(file)──► maia-apps-service ──startApp(id, command, token)──► maia-session-service
+                                    (what opens it)                                     (starts it, keeps it)
+```
+
+- An application runs in the session's environment (its display, `MAIA_SESSION_SOCKET`) with the
+  token of the click on top (`XDG_ACTIVATION_TOKEN`, `DESKTOP_STARTUP_ID`), in its own process group,
+  its output discarded (applications write a lot that is of no use in the session's log).
+- `watchApps` lists the running ones (instance, desktop entry id, pid, start) and every start and end.
+  An application that hands its files to one already running ends at once: its instance ends.
+- They are asked to end first when the session ends (below); `startApp` is `busy` while the session
+  is not running.
+
 ## Ending
 
-- **Logout:** the answer comes at once; then the shell (SIGTERM, SIGKILL to its group after its
+- **Logout:** the answer comes at once; then the applications (SIGTERM to their groups, 3 s, then
+  SIGKILL), the shell (SIGTERM, SIGKILL to its group after its
   `stop_timeout`), the other children together, KDE's units (`systemctl --user stop`), what else lives
   under the service, the compositor; the service exits with 0.
 - **Reboot, power off:** logind is asked first, while the compositor and the polkit agent run (with

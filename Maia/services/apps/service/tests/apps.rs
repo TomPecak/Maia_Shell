@@ -43,6 +43,11 @@ fn fake_app(root: &Path, id: &str, name: &str, exec_args: &str, mime: &str) {
 
 impl Sandbox {
     fn start(name: &str) -> Sandbox {
+        Sandbox::start_with(name, None)
+    }
+
+    /// With a session at `session` (its socket): the session starts the applications
+    fn start_with(name: &str, session: Option<&Path>) -> Sandbox {
         let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("apps-{name}"));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("config")).unwrap();
@@ -52,7 +57,8 @@ impl Sandbox {
         fake_app(&root, "browser.desktop", "Browser", "%U", "x-scheme-handler/https;");
         let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"));
         let socket = runtime.join(format!("mas-test-{}-{name}.sock", std::process::id()));
-        let child = Command::new(env!("CARGO_BIN_EXE_maia-apps-service"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_maia-apps-service"));
+        command
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", root.join("home"))
@@ -62,7 +68,11 @@ impl Sandbox {
             .env("XDG_CONFIG_DIRS", root.join("system-config"))
             .env("XDG_CURRENT_DESKTOP", "X-Test")
             .env("LANG", "C.UTF-8")
-            .env("MAIA_APPS_SOCKET", &socket)
+            .env("MAIA_APPS_SOCKET", &socket);
+        if let Some(session) = session {
+            command.env("MAIA_SESSION_SOCKET", session);
+        }
+        let child = command
             .spawn()
             .expect("starting maia-apps-service");
         let started = Instant::now();
@@ -279,4 +289,81 @@ fn applications_installed_later_are_seen() {
         }
         assert_eq!(listener.0.borrow()[2], ["Browser", "Editor", "Viewer"]);
     });
+}
+
+// --- With a session ---
+
+/// What the fake session was asked to start: (app id, command, environment, working directory)
+type Asked = Rc<RefCell<Vec<(String, Vec<String>, Vec<(String, String)>, String)>>>;
+
+/// A session that only says yes to startApp (and writes down what it was asked)
+struct FakeSession(Asked);
+
+impl maia_apps::session_capnp::session_service::Server for FakeSession {
+    async fn start_app(
+        self: Rc<Self>,
+        params: maia_apps::session_capnp::session_service::StartAppParams,
+        mut results: maia_apps::session_capnp::session_service::StartAppResults,
+    ) -> Result<(), capnp::Error> {
+        let p = params.get()?;
+        let command = p.get_command()?.iter().map(|t| t.unwrap().to_string().unwrap()).collect();
+        let environment = p
+            .get_environment()?
+            .iter()
+            .map(|v| (v.get_name().unwrap().to_string().unwrap(), v.get_value().unwrap().to_string().unwrap()))
+            .collect();
+        self.0.borrow_mut().push((p.get_app_id()?.to_string()?, command, environment, p.get_working_directory()?.to_string()?));
+        let mut r = results.get();
+        r.reborrow().init_result().set_error(maia_apps::session_capnp::ErrorCode::None);
+        r.init_app().set_instance(1);
+        Ok(())
+    }
+}
+
+#[test]
+fn the_session_starts_the_applications() {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"));
+    let session_socket = runtime.join(format!("mss-test-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&session_socket);
+    let listener = std::os::unix::net::UnixListener::bind(&session_socket).unwrap();
+    let sandbox = Sandbox::start_with("session", Some(&session_socket));
+    let file = sandbox.root.join("files/a.txt");
+    std::fs::write(&file, "a").unwrap();
+    local(async {
+        listener.set_nonblocking(true).unwrap();
+        let listener = tokio::net::UnixListener::from_std(listener).unwrap();
+        let asked: Asked = Rc::default();
+        let session: maia_apps::session_capnp::session_service::Client = capnp_rpc::new_client(FakeSession(asked.clone()));
+        tokio::task::spawn_local(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let (reader, writer) = stream.compat().split();
+                let network = twoparty::VatNetwork::new(
+                    futures::io::BufReader::new(reader),
+                    futures::io::BufWriter::new(writer),
+                    Side::Server,
+                    Default::default(),
+                );
+                let rpc = RpcSystem::new(Box::new(network), Some(session.clone().client));
+                tokio::task::spawn_local(async move {
+                    let _ = rpc.await;
+                });
+            }
+        });
+
+        let apps = sandbox.connect().await;
+        let mut request = apps.open_request();
+        request.get().init_uris(1).set(0, file.to_str().unwrap());
+        request.get().set_activation_token("tok-9");
+        let reply = request.send().promise.await.unwrap();
+        assert!(reply.get().unwrap().get_result().unwrap().get_ok());
+        let asked = asked.borrow();
+        assert_eq!(asked.len(), 1);
+        let (id, command, environment, _) = &asked[0];
+        assert_eq!(id, "editor.desktop");
+        assert_eq!(command, &[sandbox.root.join("bin/editor").to_str().unwrap(), "--edit", file.to_str().unwrap()]);
+        assert!(environment.contains(&("XDG_ACTIVATION_TOKEN".to_string(), "tok-9".to_string())));
+    });
+    // The service did not start it itself
+    assert!(!sandbox.root.join("ran-editor").exists());
+    let _ = std::fs::remove_file(&session_socket);
 }

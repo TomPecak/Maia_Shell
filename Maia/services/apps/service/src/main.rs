@@ -8,10 +8,12 @@
 
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use maia_apps::index::{self, Dirs};
 use maia_apps::rpc::{self, Hub, Service};
+use maia_apps::starter::Starter;
 use maia_mime::MimeDb;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -80,14 +82,20 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let listener = bind(&path)?;
     // At the end the socket is removed only if it is still ours (not of a newer instance)
     let inode = std::fs::metadata(&path)?.ino();
-    eprintln!("maia-apps-service {} serves {}; {count} applications", env!("CARGO_PKG_VERSION"), path.display());
+    let starter = Rc::new(Starter::from_env());
+    eprintln!(
+        "maia-apps-service {} serves {}; {count} applications, started by {}",
+        env!("CARGO_PKG_VERSION"),
+        path.display(),
+        starter.describe()
+    );
 
     let local = tokio::task::LocalSet::new();
     let result = local
         .run_until(async {
             let hub = Hub::new(dirs, Arc::new(mime), apps);
             Hub::watch(&hub);
-            let service = Service::client(hub);
+            let service = Service::client(hub, starter);
             let mut terminate = signal(SignalKind::terminate())?;
             tokio::select! {
                 _ = accept(listener, service.client) => {}

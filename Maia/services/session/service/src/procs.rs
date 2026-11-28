@@ -80,8 +80,23 @@ pub enum Output {
 
 /// Starts `program` with `args` and exactly `env`; `name` marks its output in the log
 pub fn spawn(name: &str, program: &str, args: &[String], env: &Environment, output: Output) -> std::io::Result<Pid> {
+    spawn_in(name, program, args, env, output, None)
+}
+
+/// spawn() in a working directory
+pub fn spawn_in(
+    name: &str,
+    program: &str,
+    args: &[String],
+    env: &Environment,
+    output: Output,
+    directory: Option<&std::path::Path>,
+) -> std::io::Result<Pid> {
     let mut command = Command::new(program);
     command.args(args).env_clear().envs(env).stdin(Stdio::null());
+    if let Some(directory) = directory {
+        command.current_dir(directory);
+    }
     match output {
         Output::Forward => command.stdout(Stdio::piped()).stderr(Stdio::piped()),
         Output::Discard => command.stdout(Stdio::null()).stderr(Stdio::null()),

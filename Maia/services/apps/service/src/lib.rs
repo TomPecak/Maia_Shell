@@ -10,7 +10,12 @@
 //!   (Maia.Apps)          ◄── the applications again ──┘  │      ├ desktop.rs  .desktop files
 //!                                                         │      └ mimeapps.rs defaults, associations
 //!                                                         └──► launch.rs   Exec= with files, the token
+//!                                                               └ starter.rs ──► maia-session-service (startApp)
 //! ```
+//!
+//! The service knows what to start; the session starts it (startApp of session.capnp), keeps the
+//! list of running applications and ends them with the session. Without a session
+//! ($MAIA_SESSION_SOCKET unset: tests, a program outside Maia) the service starts them itself.
 //!
 //! One thread for the event loop (tokio current_thread; Cap'n Proto objects are not Send); the
 //! disk only on blocking threads.
@@ -21,8 +26,15 @@ pub mod apps_capnp {
     include!(concat!(env!("OUT_DIR"), "/apps_capnp.rs"));
 }
 
+/// The session service's contract: it starts the applications (starter.rs)
+#[allow(clippy::match_single_binding)]
+pub mod session_capnp {
+    include!(concat!(env!("OUT_DIR"), "/session_capnp.rs"));
+}
+
 pub mod desktop;
 pub mod index;
 pub mod launch;
 pub mod mimeapps;
 pub mod rpc;
+pub mod starter;

@@ -86,6 +86,25 @@ impl ChildView {
     }
 }
 
+/// An application the session started, while it runs
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppView {
+    pub instance: u64,
+    pub app_id: String,
+    pub pid: u32,
+    /// ms since 1970
+    pub started: i64,
+}
+
+/// startApp: what to start
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppStart {
+    pub app_id: String,
+    pub command: Vec<String>,
+    pub environment: Vec<(String, String)>,
+    pub working_directory: String,
+}
+
 /// What the clients see of the session
 #[derive(Clone, Debug, PartialEq)]
 pub struct View {

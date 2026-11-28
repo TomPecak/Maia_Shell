@@ -7,9 +7,9 @@
 //!   %U  the URLs
 //!   %i  --icon <Icon=>,  %c  Name=,  %k  the desktop file;  the deprecated ones dropped
 //!
-//! Local files are paths for %f/%F and file:// URLs for %u/%U. A program started here gets the
-//! activation token of the click (XDG_ACTIVATION_TOKEN, DESKTOP_STARTUP_ID), runs in its own
-//! process group (it outlives a restart of the service) and is only reaped by the service.
+//! Local files are paths for %f/%F and file:// URLs for %u/%U. A program gets the activation token
+//! of the click (XDG_ACTIVATION_TOKEN, DESKTOP_STARTUP_ID). The session starts it (starter.rs);
+//! without a session it starts here, in its own process group.
 
 use std::path::{Path, PathBuf};
 
@@ -157,11 +157,21 @@ fn terminal() -> Option<Vec<String>> {
     None
 }
 
-/// Starts `app` with `items`. Must run inside the tokio LocalSet of the service (the reaping task
-/// is local). An error when there is nothing to start or it cannot be started.
-pub fn launch(app: &DesktopEntry, items: &[String], activation_token: &str) -> Result<(), String> {
-    let lines = command_lines(app, items);
-    for mut args in lines {
+/// One process to start: the program found, its arguments, what goes on top of the session's
+/// environment, where it runs
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Start {
+    pub app_id: String,
+    pub command: Vec<String>,
+    pub environment: Vec<(String, String)>,
+    pub working_directory: String,
+}
+
+/// What starting `app` with `items` means: one process, or one for each item (%f, %u); in a
+/// terminal for Terminal=true. An error when there is nothing to start.
+pub fn prepare(app: &DesktopEntry, items: &[String], activation_token: &str) -> Result<Vec<Start>, String> {
+    let mut starts = Vec::new();
+    for mut args in command_lines(app, items) {
         if args.is_empty() {
             return Err(format!("“{}” has no command to start", app.name));
         }
@@ -171,21 +181,31 @@ pub fn launch(app: &DesktopEntry, items: &[String], activation_token: &str) -> R
             args = prefix;
         }
         let Some(program) = find_program(&args[0]) else { return Err(format!("“{}” is not installed", args[0])) };
-        let mut command = tokio::process::Command::new(program);
-        command.args(&args[1..]).stdin(std::process::Stdio::null()).process_group(0);
-        if !app.path.is_empty() && Path::new(&app.path).is_dir() {
-            command.current_dir(&app.path);
-        }
-        if !activation_token.is_empty() {
-            command.env("XDG_ACTIVATION_TOKEN", activation_token).env("DESKTOP_STARTUP_ID", activation_token);
+        args[0] = program.to_string_lossy().into_owned();
+        let environment = if activation_token.is_empty() {
+            Vec::new()
         } else {
-            command.env_remove("XDG_ACTIVATION_TOKEN").env_remove("DESKTOP_STARTUP_ID");
-        }
-        let mut child = command.spawn().map_err(|e| format!("“{}” did not start: {e}", app.name))?;
-        tokio::task::spawn_local(async move {
-            let _ = child.wait().await;
-        });
+            vec![("XDG_ACTIVATION_TOKEN".to_string(), activation_token.to_string()), ("DESKTOP_STARTUP_ID".to_string(), activation_token.to_string())]
+        };
+        starts.push(Start { app_id: app.id.clone(), command: args, environment, working_directory: app.path.clone() });
     }
+    Ok(starts)
+}
+
+/// Starts a process here, without a session (tests, outside Maia). Must run inside the tokio
+/// LocalSet of the service (the reaping task is local).
+pub fn spawn_here(start: &Start) -> Result<(), String> {
+    let mut command = tokio::process::Command::new(&start.command[0]);
+    command.args(&start.command[1..]).stdin(std::process::Stdio::null()).process_group(0);
+    if !start.working_directory.is_empty() && Path::new(&start.working_directory).is_dir() {
+        command.current_dir(&start.working_directory);
+    }
+    command.env_remove("XDG_ACTIVATION_TOKEN").env_remove("DESKTOP_STARTUP_ID");
+    command.envs(start.environment.iter().cloned());
+    let mut child = command.spawn().map_err(|e| format!("“{}” did not start: {e}", start.command[0]))?;
+    tokio::task::spawn_local(async move {
+        let _ = child.wait().await;
+    });
     Ok(())
 }
 

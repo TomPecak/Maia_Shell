@@ -466,3 +466,116 @@ fn a_compositor_with_autostart_runs_the_helper_without_arguments() {
     let env: Vec<String> = setup.log().into_iter().filter(|l| l.starts_with("env shell")).collect();
     assert!(env[0].contains("WAYLAND_DISPLAY=wayland-fake-7"), "{env:?}");
 }
+
+// --- Applications ---
+
+#[derive(Default)]
+struct AppsHeard {
+    snapshot: bool,
+    running: Vec<(u64, String, u32)>,
+    ended: Vec<(u64, String)>,
+}
+
+struct AppsListener(Rc<RefCell<AppsHeard>>);
+
+impl s::apps_listener::Server for AppsListener {
+    async fn snapshot(self: Rc<Self>, params: s::apps_listener::SnapshotParams, _: s::apps_listener::SnapshotResults) -> Result<(), capnp::Error> {
+        let mut heard = self.0.borrow_mut();
+        for app in params.get()?.get_apps()? {
+            heard.running.push((app.get_instance(), app.get_app_id()?.to_string()?, app.get_pid()));
+        }
+        heard.snapshot = true;
+        Ok(())
+    }
+    async fn started(self: Rc<Self>, params: s::apps_listener::StartedParams, _: s::apps_listener::StartedResults) -> Result<(), capnp::Error> {
+        let app = params.get()?.get_app()?;
+        self.0.borrow_mut().running.push((app.get_instance(), app.get_app_id()?.to_string()?, app.get_pid()));
+        Ok(())
+    }
+    async fn ended(self: Rc<Self>, params: s::apps_listener::EndedParams, _: s::apps_listener::EndedResults) -> Result<(), capnp::Error> {
+        let params = params.get()?;
+        let mut heard = self.0.borrow_mut();
+        let instance = params.get_instance();
+        heard.running.retain(|a| a.0 != instance);
+        heard.ended.push((instance, params.get_exit()?.to_string()?));
+        Ok(())
+    }
+}
+
+/// Starts `sh -c <script>` as the application `id`; (error, instance, pid)
+async fn start_app(client: &Client, id: &str, script: &str, token: &str) -> (s::ErrorCode, u64, u32) {
+    let mut request = client.service.start_app_request();
+    request.get().set_app_id(id);
+    {
+        let mut command = request.get().init_command(3);
+        command.set(0, "sh");
+        command.set(1, "-c");
+        command.set(2, script);
+    }
+    if !token.is_empty() {
+        let mut variable = request.get().init_environment(1).get(0);
+        variable.set_name("XDG_ACTIVATION_TOKEN");
+        variable.set_value(token);
+    }
+    request.get().set_working_directory("/tmp");
+    let reply = request.send().promise.await.unwrap();
+    let r = reply.get().unwrap();
+    let app = r.get_app().unwrap();
+    (r.get_result().unwrap().get_error().unwrap(), app.get_instance(), app.get_pid())
+}
+
+#[test]
+fn applications_run_in_the_session_and_end_before_it() {
+    let processes = [process("shell", "shell", "run", "restart = \"always\"")].concat();
+    let mut setup = Setup::start(&processes, "", &[]);
+    let log = setup.dir.join("log");
+    local(async {
+        let client = connect(&setup.socket()).await;
+        client.running().await;
+        let heard = Rc::new(RefCell::new(AppsHeard::default()));
+        let mut request = client.service.watch_apps_request();
+        request.get().set_listener(capnp_rpc::new_client(AppsListener(heard.clone())));
+        let _subscription = request.send().promise.await.unwrap();
+
+        // The session's display, the token of this start, the working directory
+        let script = format!(
+            "echo \"app $WAYLAND_DISPLAY $XDG_ACTIVATION_TOKEN $(pwd)\" >> {log}; trap 'echo \"stop app\" >> {log}; exit 0' TERM; \
+             while :; do sleep 0.05; done",
+            log = log.display()
+        );
+        let (error, instance, pid) = start_app(&client, "org.example.editor.desktop", &script, "tok-1").await;
+        assert_eq!(error, s::ErrorCode::None);
+        assert!(instance > 0 && pid > 0);
+        setup.wait_log("app ");
+        assert!(setup.log().contains(&"app wayland-fake-7 tok-1 /tmp".to_string()), "{:?}", setup.log());
+        let start = Instant::now();
+        while heard.borrow().running.is_empty() {
+            assert!(start.elapsed() < TIMEOUT);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(heard.borrow().running[0], (instance, "org.example.editor.desktop".to_string(), pid));
+
+        // One that ends at once (it handed its files to one already running)
+        let (_, quick, _) = start_app(&client, "org.example.quick.desktop", "exit 0", "").await;
+        let start = Instant::now();
+        while !heard.borrow().ended.iter().any(|(i, _)| *i == quick) {
+            assert!(start.elapsed() < TIMEOUT, "the quick one did not end");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(heard.borrow().ended[0], (quick, "exit code 0".to_string()));
+
+        // Not installed
+        let mut request = client.service.start_app_request();
+        request.get().set_app_id("x.desktop");
+        request.get().init_command(1).set(0, "no-such-program-maia");
+        let reply = request.send().promise.await.unwrap();
+        assert_eq!(reply.get().unwrap().get_result().unwrap().get_error().unwrap(), s::ErrorCode::NotFound);
+
+        assert_eq!(client.logout().await, s::ErrorCode::None);
+    });
+    assert_eq!(setup.wait_exit(), 0);
+    let events = setup.events();
+    let at = |e: &str| events.iter().position(|x| x == e).unwrap_or_else(|| panic!("{events:?}"));
+    // The application first, while the shell and the compositor still run
+    assert!(at("stop app") < at("stop shell") && at("stop shell") < at("stop compositor"), "{events:?}");
+}
