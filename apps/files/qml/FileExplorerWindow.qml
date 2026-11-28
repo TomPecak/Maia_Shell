@@ -171,7 +171,8 @@ Window {
         Apps.appsFor(entry.mimeType, (defaultApp, apps) => {
             const items = apps.slice(0, 12).map(app => ({
                 text: app.id === defaultApp ? qsTr("%1 (default)").arg(app.name) : app.name,
-                appIcon: app.icon,
+                // Through the program's icon provider, like every theme icon here (FileIcon)
+                appIcon: "image://icon/" + (app.icon || "application-x-executable") + (Explorer.darkIcons ? "?dark" : "?light"),
                 action: () => Apps.launch(app.id, [entry.path], explorer, error => { if (error.length > 0) showToast(error) })
             }))
             if (items.length > 0)
