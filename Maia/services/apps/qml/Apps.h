@@ -1,0 +1,60 @@
+#pragma once
+
+// Apps: the apps service for QML (singleton). What opens a type, opening files and URLs with their
+// defaults or with a chosen application, the user's choice of a default.
+//
+// `window` is the window of the click: its activation token goes to the started application, so
+// that the compositor lets it come to the front (asked for at most 300 ms; without one it still
+// starts). Data only: names and icons as the desktop entries give them.
+//
+//   Apps.appsFor("text/plain", (defaultApp, apps) => …)     // apps: [{ id, name, icon, … }]
+//   Apps.open([path], window, error => { if (error) … })
+
+#include <QJSValue>
+#include <QObject>
+#include <QStringList>
+#include <QVariantMap>
+#include <QWindow>
+#include <QtQml/qqmlregistration.h>
+
+#include <functional>
+
+class QQmlEngine;
+class QJSEngine;
+
+namespace MaiaApps {
+
+class Apps : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+
+    Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)
+
+public:
+    explicit Apps(QObject *parent = nullptr);
+    static Apps *create(QQmlEngine *, QJSEngine *);
+
+    bool connected() const;
+
+    // callback(defaultApp: id or "", apps: [map]): the default first
+    Q_INVOKABLE void appsFor(const QString &mimeType, const QJSValue &callback);
+    // An application by id as a map ({} unknown)
+    Q_INVOKABLE QVariantMap app(const QString &id) const;
+    // callback(error): "" when done
+    Q_INVOKABLE void setDefault(const QString &mimeType, const QString &appId, const QJSValue &callback = {});
+    // Each with the default of its type
+    Q_INVOKABLE void open(const QStringList &uris, QWindow *window = nullptr, const QJSValue &callback = {});
+    // With this application (no uris: just the application)
+    Q_INVOKABLE void launch(const QString &appId, const QStringList &uris = {}, QWindow *window = nullptr, const QJSValue &callback = {});
+
+Q_SIGNALS:
+    void connectedChanged();
+
+private:
+    void withToken(QWindow *window, const QString &appId, std::function<void(const QString &token)> send);
+    std::function<void(const QString &)> reply(const QJSValue &callback);
+};
+
+} // namespace MaiaApps
