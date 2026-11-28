@@ -66,4 +66,13 @@ interface AppService {
 
   # Opens each file or URL with the default of its type (the files' types are read here)
   open @4 (uris :List(Text), activationToken :Text) -> (result :Result);
+
+  # The terminals installed (TerminalEmulator), and the user's default: the one of KDE's
+  # kdeglobals ([General] TerminalService), else $TERMINAL, else Konsole, GNOME's, the first one.
+  # The same terminal runs the Terminal=true applications.
+  terminals @5 () -> (terminals :List(App), defaultTerminal :Text);
+  # The user's choice, in kdeglobals: KDE's programs (Dolphin) open the same one
+  setDefaultTerminal @6 (app :Text) -> (result :Result);
+  # The default terminal in a folder (its own option for it, and the folder as working directory)
+  openTerminal @7 (folder :Text, activationToken :Text) -> (result :Result);
 }

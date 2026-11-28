@@ -31,6 +31,7 @@ private Q_SLOTS:
     void whatOpensAType();
     void launchingAndOpening();
     void aNewApplication();
+    void terminals();
 
 private:
     void fakeApp(const QString &id, const QString &name, const QString &args, const QString &mimeTypes, bool noDisplay = false);
@@ -207,6 +208,28 @@ void TestApps::aNewApplication()
     fakeApp("zebra.desktop", "Zebra", "%F", "image/png;");
     QTRY_COMPARE_WITH_TIMEOUT(model.count(), before + 1, 5000);
     QCOMPARE(model.get(model.count() - 1).value("name").toString(), QStringLiteral("Zebra"));
+}
+
+void TestApps::terminals()
+{
+    // A terminal named like Konsole: its folder option is Konsole's
+    const QString root = m_root->path();
+    const QString program = root + "/bin/konsole";
+    QFile script(program);
+    QVERIFY(script.open(QIODevice::WriteOnly));
+    script.write(QStringLiteral("#!/bin/sh\nprintf '%s\\n' \"pwd=$(pwd)\" \"$@\" >> '%1/ran-konsole'\n").arg(root).toUtf8());
+    script.close();
+    script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    QFile entry(root + "/data/applications/org.kde.konsole.desktop");
+    QVERIFY(entry.open(QIODevice::WriteOnly));
+    entry.write(QStringLiteral("[Desktop Entry]\nType=Application\nName=Konsole\nExec=%1\nCategories=System;TerminalEmulator;\n").arg(program).toUtf8());
+    entry.close();
+
+    Apps apps;
+    QTRY_COMPARE_WITH_TIMEOUT(apps.terminals().size(), 1, 5000);
+    QCOMPARE(apps.defaultTerminal(), QStringLiteral("org.kde.konsole.desktop"));
+    apps.openTerminal(root);
+    QCOMPARE(ran("konsole", 3), (QStringList{"pwd=" + root, "--workdir", root}));
 }
 
 QTEST_GUILESS_MAIN(TestApps)

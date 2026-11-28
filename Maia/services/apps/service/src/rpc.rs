@@ -21,6 +21,7 @@ use crate::index::{self, Dirs, Index};
 use crate::launch;
 use crate::mimeapps;
 use crate::starter::Starter;
+use crate::terminals;
 
 /// Changes of the directories are gathered for this long (an installation writes many files)
 const SETTLE: Duration = Duration::from_millis(300);
@@ -273,7 +274,7 @@ impl app_service::Server for Service {
         let (id, uris, token) = (text(params.get_app())?, texts(params.get_uris())?, text(params.get_activation_token())?);
         let directory = text(params.get_working_directory())?;
         let prepared = match self.hub.index().get(&id) {
-            Some(app) => launch::prepare(app, &uris, &token),
+            Some(app) => launch::prepare(app, &uris, &token, terminals::default(&self.hub.index(), &self.hub.dirs)),
             None => Err(format!("“{id}” is not installed")),
         };
         let prepared = prepared.map(|mut starts| {
@@ -328,7 +329,7 @@ impl app_service::Server for Service {
         let mut starts = Vec::new();
         for id in order {
             if let Some(app) = index.get(&id) {
-                match launch::prepare(app, &by_app[&id], &token) {
+                match launch::prepare(app, &by_app[&id], &token, terminals::default(&index, &self.hub.dirs)) {
                     Ok(mut more) => starts.append(&mut more),
                     Err(error) => errors.push(error),
                 }
@@ -341,6 +342,61 @@ impl app_service::Server for Service {
             eprintln!("maia-apps-service: not opened: {error}");
         }
         let outcome = if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) };
+        write_result(results.get().init_result(), &outcome);
+        Ok(())
+    }
+
+    async fn terminals(self: Rc<Self>, _: app_service::TerminalsParams, mut results: app_service::TerminalsResults) -> Result<(), capnp::Error> {
+        let index = self.hub.index();
+        let list = terminals::list(&index);
+        let default = terminals::default(&index, &self.hub.dirs);
+        let mut r = results.get();
+        r.set_default_terminal(default.map(|t| t.id.as_str()).unwrap_or(""));
+        let mut apps = r.init_terminals(list.len() as u32);
+        for (i, a) in list.iter().enumerate() {
+            write_app(apps.reborrow().get(i as u32), a);
+        }
+        Ok(())
+    }
+
+    async fn set_default_terminal(
+        self: Rc<Self>,
+        params: app_service::SetDefaultTerminalParams,
+        mut results: app_service::SetDefaultTerminalResults,
+    ) -> Result<(), capnp::Error> {
+        let id = text(params.get()?.get_app())?;
+        let index = self.hub.index();
+        let outcome = match terminals::list(&index).into_iter().find(|t| t.id == id) {
+            Some(terminal) => {
+                let (dirs, terminal) = (self.hub.dirs.clone(), terminal.clone());
+                tokio::task::spawn_blocking(move || terminals::set_default(&dirs, &terminal))
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()))
+            }
+            None => Err(format!("“{id}” is not an installed terminal")),
+        };
+        write_result(results.get().init_result(), &outcome);
+        Ok(())
+    }
+
+    async fn open_terminal(self: Rc<Self>, params: app_service::OpenTerminalParams, mut results: app_service::OpenTerminalResults) -> Result<(), capnp::Error> {
+        let params = params.get()?;
+        let (folder, token) = (text(params.get_folder())?, text(params.get_activation_token())?);
+        let prepared = if !std::path::Path::new(&folder).is_dir() {
+            Err(format!("“{folder}” is not a folder"))
+        } else {
+            match terminals::default(&self.hub.index(), &self.hub.dirs) {
+                Some(terminal) => terminals::open_in(terminal, &folder, &token),
+                None => Err("No terminal is installed".to_string()),
+            }
+        };
+        let outcome = match prepared {
+            Ok(start) => self.starter.start(vec![start]).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = &outcome {
+            eprintln!("maia-apps-service: no terminal in {folder}: {error}");
+        }
         write_result(results.get().init_result(), &outcome);
         Ok(())
     }

@@ -33,6 +33,10 @@ class Apps : public QObject
     Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)
     // Grows when the applications change (installed, removed): bindings on app() use it
     Q_PROPERTY(int revision READ revision NOTIFY appsChanged)
+    // The installed terminals ([{ id, name, icon, … }]) and the user's default (an id, "" none),
+    // as the service decides them (KDE's choice, $TERMINAL, the usual ones)
+    Q_PROPERTY(QVariantList terminals READ terminals NOTIFY terminalsChanged)
+    Q_PROPERTY(QString defaultTerminal READ defaultTerminal NOTIFY terminalsChanged)
 
 public:
     explicit Apps(QObject *parent = nullptr);
@@ -40,6 +44,8 @@ public:
 
     bool connected() const;
     int revision() const { return m_revision; }
+    QVariantList terminals() const { return m_terminals; }
+    QString defaultTerminal() const { return m_defaultTerminal; }
 
     // callback(defaultApp: id or "", apps: [map]): the default first
     Q_INVOKABLE void appsFor(const QString &mimeType, const QJSValue &callback);
@@ -54,18 +60,25 @@ public:
     Q_INVOKABLE void open(const QStringList &uris, QWindow *window = nullptr, const QJSValue &callback = {});
     // With this application (no uris: just the application)
     Q_INVOKABLE void launch(const QString &appId, const QStringList &uris = {}, QWindow *window = nullptr, const QJSValue &callback = {});
-    // A terminal in this folder; callback(error)
+    // The default terminal in this folder; callback(error)
     Q_INVOKABLE void openTerminal(const QString &folder, QWindow *window = nullptr, const QJSValue &callback = {});
+    // The user's terminal (kdeglobals: KDE's programs use the same one); callback(error)
+    Q_INVOKABLE void setDefaultTerminal(const QString &appId, const QJSValue &callback = {});
 
 Q_SIGNALS:
     void connectedChanged();
     void appsChanged();
+    void terminalsChanged();
 
 private:
     void withToken(QWindow *window, const QString &appId, std::function<void(const QString &token)> send);
     std::function<void(const QString &)> reply(const QJSValue &callback);
 
+    void refreshTerminals();
+
     int m_revision = 0;
+    QVariantList m_terminals;
+    QString m_defaultTerminal;
 };
 
 } // namespace MaiaApps

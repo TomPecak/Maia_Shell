@@ -109,6 +109,19 @@ pub fn scan(dirs: &Dirs) -> Index {
 }
 
 impl Index {
+    /// An index of these entries (tests; no associations)
+    pub fn from_apps(apps: Vec<DesktopEntry>) -> Index {
+        let mut index = Index::default();
+        for (i, app) in apps.iter().enumerate() {
+            index.by_id.insert(app.id.clone(), i);
+            for mime in &app.mime_types {
+                index.by_mime.entry(mime.clone()).or_default().push(i);
+            }
+        }
+        index.apps = apps;
+        index
+    }
+
     pub fn get(&self, id: &str) -> Option<&DesktopEntry> {
         self.by_id.get(id).map(|&i| &self.apps[i])
     }

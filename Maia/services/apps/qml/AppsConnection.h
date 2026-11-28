@@ -61,8 +61,11 @@ public:
     void setDefault(const QString &mimeType, const QString &app, QObject *context, Done done);
     void launch(const QString &app, const QStringList &uris, const QString &activationToken, QObject *context, Done done,
                 const QString &workingDirectory = {});
-    // The terminal to open in a folder: Konsole, GNOME's, else the first terminal emulator; ""
-    QString terminalApp() const;
+    // The installed terminals and the user's default (the service decides: kdeglobals, $TERMINAL…)
+    void terminals(QObject *context, std::function<void(const QList<AppData> &terminals, const QString &defaultTerminal)> done);
+    void setDefaultTerminal(const QString &app, QObject *context, Done done);
+    // The default terminal in a folder
+    void openTerminal(const QString &folder, const QString &activationToken, QObject *context, Done done);
     void open(const QStringList &uris, const QString &activationToken, QObject *context, Done done);
 
 Q_SIGNALS:

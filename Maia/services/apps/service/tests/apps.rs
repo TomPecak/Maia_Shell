@@ -367,3 +367,82 @@ fn the_session_starts_the_applications() {
     assert!(!sandbox.root.join("ran-editor").exists());
     let _ = std::fs::remove_file(&session_socket);
 }
+
+// --- Terminals ---
+
+/// A terminal whose program writes its arguments and its working directory to <root>/ran-<program>
+fn fake_terminal(root: &Path, id: &str, program: &str) {
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let path = bin.join(program);
+    std::fs::write(&path, format!("#!/bin/sh\nprintf '%s\\n' \"pwd=$(pwd)\" \"$@\" >> '{}/ran-{program}'\n", root.display())).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(
+        root.join("data/applications").join(id),
+        format!("[Desktop Entry]\nType=Application\nName={program}\nExec={}\nCategories=System;TerminalEmulator;\n", path.display()),
+    )
+    .unwrap();
+}
+
+#[test]
+fn terminals_the_default_one_and_what_runs_in_it() {
+    let sandbox = Sandbox::start("terminals");
+    fake_terminal(&sandbox.root, "org.kde.konsole.desktop", "konsole");
+    fake_terminal(&sandbox.root, "org.example.term.desktop", "someterm");
+    // A program for the terminal
+    std::fs::write(
+        sandbox.root.join("data/applications/top.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Top\nExec=sh -c top\nTerminal=true\n",
+    )
+    .unwrap();
+    let folder = sandbox.root.join("files");
+    local(async {
+        let apps = sandbox.connect().await;
+        // Seen once the index has the new entries
+        let started = Instant::now();
+        let terminals = loop {
+            let reply = apps.terminals_request().send().promise.await.unwrap();
+            let r = reply.get().unwrap();
+            let list: Vec<String> = r.get_terminals().unwrap().iter().map(|a| a.get_id().unwrap().to_string().unwrap()).collect();
+            if list.len() == 2 {
+                break (list, r.get_default_terminal().unwrap().to_string().unwrap());
+            }
+            assert!(started.elapsed() < TIMEOUT, "the terminals were not seen");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        assert_eq!(terminals.1, "org.kde.konsole.desktop");
+
+        let mut request = apps.open_terminal_request();
+        request.get().set_folder(folder.to_str().unwrap());
+        request.get().set_activation_token("tok");
+        let reply = request.send().promise.await.unwrap();
+        assert!(reply.get().unwrap().get_result().unwrap().get_ok());
+        assert_eq!(sandbox.ran("konsole", 3).await, [format!("pwd={}", folder.display()), "--workdir".into(), folder.display().to_string()]);
+
+        // A Terminal=true application runs in the default terminal
+        let mut request = apps.launch_request();
+        request.get().set_app("top.desktop");
+        request.send().promise.await.unwrap();
+        // pwd, then "-e" and the program's command line
+        let ran = sandbox.ran("konsole", 8).await;
+        assert_eq!(ran[4..8], ["-e", "/usr/bin/sh", "-c", "top"]);
+
+        // The user's choice, in kdeglobals
+        let mut request = apps.set_default_terminal_request();
+        request.get().set_app("org.example.term.desktop");
+        let reply = request.send().promise.await.unwrap();
+        assert!(reply.get().unwrap().get_result().unwrap().get_ok());
+        let kdeglobals = std::fs::read_to_string(sandbox.root.join("config/kdeglobals")).unwrap();
+        assert!(kdeglobals.contains("TerminalService=org.example.term.desktop"), "{kdeglobals}");
+        let mut request = apps.open_terminal_request();
+        request.get().set_folder(folder.to_str().unwrap());
+        request.send().promise.await.unwrap();
+        // An unknown terminal gets the folder as its working directory only
+        assert_eq!(sandbox.ran("someterm", 1).await, [format!("pwd={}", folder.display())]);
+
+        let mut request = apps.set_default_terminal_request();
+        request.get().set_app("top.desktop");
+        let reply = request.send().promise.await.unwrap();
+        assert!(!reply.get().unwrap().get_result().unwrap().get_ok());
+    });
+}

@@ -28,7 +28,11 @@ Apps::Apps(QObject *parent)
     connect(AppsConnection::instance(), &AppsConnection::appsChanged, this, [this] {
         ++m_revision;
         Q_EMIT appsChanged();
+        // A terminal installed or removed
+        refreshTerminals();
     });
+    connect(AppsConnection::instance(), &ServiceLink::connectedChanged, this, &Apps::refreshTerminals);
+    refreshTerminals();
 }
 
 Apps *Apps::create(QQmlEngine *, QJSEngine *)
@@ -112,20 +116,42 @@ void Apps::launch(const QString &appId, const QStringList &uris, QWindow *window
     });
 }
 
+void Apps::refreshTerminals()
+{
+    AppsConnection::instance()->terminals(this, [this](const QList<AppData> &terminals, const QString &defaultTerminal) {
+        QVariantList list;
+        for (const AppData &app : terminals)
+            list.append(app.toMap());
+        if (list == m_terminals && defaultTerminal == m_defaultTerminal)
+            return;
+        m_terminals = list;
+        m_defaultTerminal = defaultTerminal;
+        Q_EMIT terminalsChanged();
+    });
+}
+
 void Apps::openTerminal(const QString &folder, QWindow *window, const QJSValue &callback)
 {
     auto done = reply(callback);
-    const QString terminal = AppsConnection::instance()->terminalApp();
-    if (terminal.isEmpty()) {
-        done(QStringLiteral("No terminal is installed"));
-        return;
-    }
     QPointer<Apps> self(this);
-    QString appName = terminal;
-    appName.chop(8);
-    withToken(window, appName, [self, terminal, folder, done](const QString &token) {
+    // The token for the terminal the service will choose
+    QString appName = m_defaultTerminal;
+    if (appName.endsWith(QLatin1String(".desktop")))
+        appName.chop(8);
+    withToken(window, appName, [self, folder, done](const QString &token) {
         if (self)
-            AppsConnection::instance()->launch(terminal, {}, token, self, done, folder);
+            AppsConnection::instance()->openTerminal(folder, token, self, done);
+    });
+}
+
+void Apps::setDefaultTerminal(const QString &appId, const QJSValue &callback)
+{
+    auto done = reply(callback);
+    QPointer<Apps> self(this);
+    AppsConnection::instance()->setDefaultTerminal(appId, this, [self, done](const QString &error) {
+        if (self)
+            self->refreshTerminals();
+        done(error);
     });
 }
 

@@ -38,3 +38,4 @@ pub mod launch;
 pub mod mimeapps;
 pub mod rpc;
 pub mod starter;
+pub mod terminals;

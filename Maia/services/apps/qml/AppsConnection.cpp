@@ -205,17 +205,39 @@ void AppsConnection::setDefault(const QString &mimeType, const QString &app, QOb
     });
 }
 
-QString AppsConnection::terminalApp() const
+void AppsConnection::terminals(QObject *context, std::function<void(const QList<AppData> &, const QString &)> done)
 {
-    for (const char *preferred : {"org.kde.konsole.desktop", "org.gnome.Ptyxis.desktop", "org.gnome.Console.desktop", "org.gnome.Terminal.desktop"}) {
-        if (find(QLatin1String(preferred)))
-            return QLatin1String(preferred);
-    }
-    for (const AppData &app : m_apps) {
-        if (app.categories.contains(QLatin1String("TerminalEmulator")))
-            return app.id;
-    }
-    return {};
+    post([this, ctx = QPointer<QObject>(context), done = std::move(done)](kj::TaskSet &tasks) {
+        if (!m_service)
+            return;
+        tasks.add(m_service->terminalsRequest().send().then([this, ctx, done](auto response) {
+            QList<AppData> list = readApps(response.getTerminals());
+            const QString defaultTerminal = toQString(response.getDefaultTerminal());
+            toGui([ctx, done, list = std::move(list), defaultTerminal] {
+                if (ctx)
+                    done(list, defaultTerminal);
+            });
+        }));
+    });
+}
+
+void AppsConnection::setDefaultTerminal(const QString &app, QObject *context, Done done)
+{
+    request(context, std::move(done), [this, app] {
+        auto request = m_service->setDefaultTerminalRequest();
+        request.setApp(app.toUtf8().constData());
+        return request.send().then([](auto response) { return errorOf(response.getResult()); });
+    });
+}
+
+void AppsConnection::openTerminal(const QString &folder, const QString &activationToken, QObject *context, Done done)
+{
+    request(context, std::move(done), [this, folder, activationToken] {
+        auto request = m_service->openTerminalRequest();
+        request.setFolder(folder.toUtf8().constData());
+        request.setActivationToken(activationToken.toUtf8().constData());
+        return request.send().then([](auto response) { return errorOf(response.getResult()); });
+    });
 }
 
 void AppsConnection::launch(const QString &app, const QStringList &uris, const QString &activationToken, QObject *context, Done done,

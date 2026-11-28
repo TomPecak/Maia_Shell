@@ -7,8 +7,9 @@
 //!   %U  the URLs
 //!   %i  --icon <Icon=>,  %c  Name=,  %k  the desktop file;  the deprecated ones dropped
 //!
-//! Local files are paths for %f/%F and file:// URLs for %u/%U. A program gets the activation token
-//! of the click (XDG_ACTIVATION_TOKEN, DESKTOP_STARTUP_ID). The session starts it (starter.rs);
+//! Local files are paths for %f/%F and file:// URLs for %u/%U; a Terminal=true entry runs in the
+//! user's terminal (terminals.rs). A program gets the activation token of the click
+//! (XDG_ACTIVATION_TOKEN, DESKTOP_STARTUP_ID). The session starts it (starter.rs);
 //! without a session it starts here, in its own process group.
 
 use std::path::{Path, PathBuf};
@@ -142,21 +143,6 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&paths).map(|dir| dir.join(name)).find(|p| executable(p))
 }
 
-/// The terminal for Terminal=true entries: $TERMINAL, else the first one found
-fn terminal() -> Option<Vec<String>> {
-    if let Some(term) = std::env::var("TERMINAL").ok().filter(|t| !t.is_empty()) {
-        if find_program(&term).is_some() {
-            return Some(vec![term, "-e".into()]);
-        }
-    }
-    for (program, flag) in [("x-terminal-emulator", "-e"), ("konsole", "-e"), ("gnome-terminal", "--"), ("kgx", "--"), ("xterm", "-e")] {
-        if find_program(program).is_some() {
-            return Some(vec![program.to_string(), flag.to_string()]);
-        }
-    }
-    None
-}
-
 /// One process to start: the program found, its arguments, what goes on top of the session's
 /// environment, where it runs
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -167,27 +153,35 @@ pub struct Start {
     pub working_directory: String,
 }
 
-/// What starting `app` with `items` means: one process, or one for each item (%f, %u); in a
-/// terminal for Terminal=true. An error when there is nothing to start.
-pub fn prepare(app: &DesktopEntry, items: &[String], activation_token: &str) -> Result<Vec<Start>, String> {
+/// The activation token of the click, as the programs read it
+pub fn token_environment(activation_token: &str) -> Vec<(String, String)> {
+    if activation_token.is_empty() {
+        Vec::new()
+    } else {
+        vec![("XDG_ACTIVATION_TOKEN".to_string(), activation_token.to_string()), ("DESKTOP_STARTUP_ID".to_string(), activation_token.to_string())]
+    }
+}
+
+/// What starting `app` with `items` means: one process, or one for each item (%f, %u); a
+/// Terminal=true entry in `terminal` (the user's default: terminals.rs). An error when there is
+/// nothing to start.
+pub fn prepare(app: &DesktopEntry, items: &[String], activation_token: &str, terminal: Option<&DesktopEntry>) -> Result<Vec<Start>, String> {
     let mut starts = Vec::new();
     for mut args in command_lines(app, items) {
         if args.is_empty() {
             return Err(format!("“{}” has no command to start", app.name));
         }
-        if app.terminal {
-            let Some(mut prefix) = terminal() else { return Err("No terminal is installed".into()) };
-            prefix.append(&mut args);
-            args = prefix;
-        }
         let Some(program) = find_program(&args[0]) else { return Err(format!("“{}” is not installed", args[0])) };
         args[0] = program.to_string_lossy().into_owned();
-        let environment = if activation_token.is_empty() {
-            Vec::new()
-        } else {
-            vec![("XDG_ACTIVATION_TOKEN".to_string(), activation_token.to_string()), ("DESKTOP_STARTUP_ID".to_string(), activation_token.to_string())]
-        };
-        starts.push(Start { app_id: app.id.clone(), command: args, environment, working_directory: app.path.clone() });
+        if app.terminal {
+            let Some(terminal) = terminal else { return Err("No terminal is installed".into()) };
+            let mut start = crate::terminals::run_in(terminal, args, &app.path, activation_token)?;
+            // It is the application's start, in the terminal
+            start.app_id = app.id.clone();
+            starts.push(start);
+            continue;
+        }
+        starts.push(Start { app_id: app.id.clone(), command: args, environment: token_environment(activation_token), working_directory: app.path.clone() });
     }
     Ok(starts)
 }
