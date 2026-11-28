@@ -70,6 +70,7 @@ private Q_SLOTS:
     void searchBelowAFolder();
     void theTrashAsAFolder();
     void aFolderThatIsNotThere();
+    void bookmarksLive();
     void aRestartOfTheService();
 
 private:
@@ -438,6 +439,53 @@ void TestFiles::aFolderThatIsNotThere()
     model.setPath(QStringLiteral("start"));
     QVERIFY(model.error().isEmpty());
     QVERIFY(!model.loading());
+}
+
+void TestFiles::bookmarksLive()
+{
+    QDir().mkpath(home(QStringLiteral("work/Projects")));
+    Files files;
+    QSignalSpy changed(&files, &Files::bookmarksChanged);
+    QTRY_VERIFY(files.places().size() > 0);
+    const auto names = [&files] {
+        QStringList list;
+        for (const QVariant &b : files.bookmarks())
+            list.append(b.toMap().value("name").toString());
+        return list;
+    };
+    const QString path = home(QStringLiteral("work/Projects"));
+    QVERIFY(files.bookmarkOf(path).isEmpty());
+
+    // Through the QML API (callbacks need an engine; the connection's own answers here)
+    QString error = "none yet";
+    FilesConnection::instance()->addBookmark(path, {}, {}, this, [&](const QString &e) { error = e; });
+    QTRY_COMPARE(error, QString());
+    // The folder's name first
+    QTRY_COMPARE(names(), QStringList{"Projects"});
+    const QString id = files.bookmarkOf(path).value("id").toString();
+    QVERIFY(!id.isEmpty());
+
+    // A label of the user's, other than the folder's name
+    error = "none yet";
+    FilesConnection::instance()->renameBookmark(id, "Work in progress", this, [&](const QString &e) { error = e; });
+    QTRY_COMPARE(error, QString());
+    QTRY_COMPARE(names(), QStringList{"Work in progress"});
+    QCOMPARE(files.bookmarkOf(path).value("path").toString(), path);
+
+    // Hiding a standard place
+    const QString music = files.places().first().toMap().value("path").toString();
+    error = "none yet";
+    FilesConnection::instance()->setPlaceHidden(music, true, this, [&](const QString &e) { error = e; });
+    QTRY_COMPARE(error, QString());
+    QTRY_VERIFY(files.places().first().toMap().value("hidden").toBool());
+    FilesConnection::instance()->setPlaceHidden(music, false, this, [&](const QString &) {});
+    QTRY_VERIFY(!files.places().first().toMap().value("hidden").toBool());
+
+    error = "none yet";
+    FilesConnection::instance()->removeBookmark(id, this, [&](const QString &e) { error = e; });
+    QTRY_COMPARE(error, QString());
+    QTRY_VERIFY(files.bookmarks().isEmpty());
+    QVERIFY(changed.count() >= 3);
 }
 
 void TestFiles::aRestartOfTheService()

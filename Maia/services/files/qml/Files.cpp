@@ -69,7 +69,23 @@ void Files::loadAll()
         m_homePath = home;
         Q_EMIT homePathChanged();
     });
-    refreshPlaces();
+    // Places and bookmarks live (the subscription ends with the connection: again on a new one)
+    m_placesWatch = FilesConnection::instance()->watchPlaces(this, [this](const QList<PlaceData> &places, const QList<BookmarkData> &bookmarks) {
+        QVariantList placeList;
+        for (const PlaceData &place : places)
+            placeList.append(place.toMap());
+        QVariantList bookmarkList;
+        for (const BookmarkData &bookmark : bookmarks)
+            bookmarkList.append(bookmark.toMap());
+        if (placeList != m_places) {
+            m_places = placeList;
+            Q_EMIT placesChanged();
+        }
+        if (bookmarkList != m_bookmarks) {
+            m_bookmarks = bookmarkList;
+            Q_EMIT bookmarksChanged();
+        }
+    });
     refreshDrives();
     if (m_recentLimit > 0)
         refreshRecent(m_recentLimit);
@@ -146,6 +162,41 @@ void Files::rename(const QString &parent, const QString &oldName, const QString 
     FilesConnection::instance()->rename(parent, oldName, newName, this, [this, callback](const QString &error) {
         call(callback, {error});
     });
+}
+
+void Files::addBookmark(const QString &path, const QString &name, const QString &before, const QJSValue &callback)
+{
+    FilesConnection::instance()->addBookmark(path, name, before, this, [this, callback](const QString &error) { call(callback, {error}); });
+}
+
+void Files::removeBookmark(const QString &id, const QJSValue &callback)
+{
+    FilesConnection::instance()->removeBookmark(id, this, [this, callback](const QString &error) { call(callback, {error}); });
+}
+
+void Files::renameBookmark(const QString &id, const QString &name, const QJSValue &callback)
+{
+    FilesConnection::instance()->renameBookmark(id, name, this, [this, callback](const QString &error) { call(callback, {error}); });
+}
+
+void Files::moveBookmark(const QString &id, const QString &before, const QJSValue &callback)
+{
+    FilesConnection::instance()->moveBookmark(id, before, this, [this, callback](const QString &error) { call(callback, {error}); });
+}
+
+void Files::setPlaceHidden(const QString &path, bool hidden, const QJSValue &callback)
+{
+    FilesConnection::instance()->setPlaceHidden(path, hidden, this, [this, callback](const QString &error) { call(callback, {error}); });
+}
+
+QVariantMap Files::bookmarkOf(const QString &path) const
+{
+    for (const QVariant &bookmark : m_bookmarks) {
+        const QVariantMap map = bookmark.toMap();
+        if (map.value(QStringLiteral("path")).toString() == path)
+            return map;
+    }
+    return {};
 }
 
 FileJob *Files::startJob(FileJob::Kind kind, const QStringList &items, const QString &destination, const QString &conflicts)

@@ -571,9 +571,24 @@ FocusScope {
 
                             path: modelData
                             caption: qsTr("Stored locally")
-                            pinned: true
                             selected: home.selectedPath === modelData
                             onSelectRequested: home.selectedPath = modelData
+                        }
+                    }
+
+                    // The user's bookmarks, with their labels
+                    Repeater {
+                        model: Files.bookmarks
+
+                        delegate: PlaceTile {
+                            required property var modelData
+
+                            path: modelData.path
+                            label: modelData.name
+                            caption: Explorer.shortPath(modelData.path)
+                            pinned: true
+                            selected: home.selectedPath === modelData.path
+                            onSelectRequested: home.selectedPath = modelData.path
                         }
                     }
                 }
@@ -849,6 +864,8 @@ FocusScope {
         id: place
 
         property string path
+        // A bookmark's own label; else the place's name
+        property string label: ""
         property string caption
         property bool pinned: false
         property bool selected: false
@@ -870,7 +887,8 @@ FocusScope {
                 } else {
                     place.selectRequested()
                     const position = place.mapToItem(null, eventPoint.position.x, eventPoint.position.y)
-                    view.explorer.popupMenu(view.explorer.placeMenu(place.path, place.pinned), position.x, position.y)
+                    const bookmark = Files.bookmarkOf(place.path)
+                    view.explorer.popupMenu(view.explorer.placeMenu(place.path, bookmark.id ? bookmark : null), position.x, position.y)
                 }
             }
         }
@@ -903,7 +921,7 @@ FocusScope {
 
                 LText {
                     width: parent.width
-                    text: Explorer.revision >= 0 ? Explorer.displayName(place.path) : ""
+                    text: place.label.length > 0 ? place.label : Explorer.revision >= 0 ? Explorer.displayName(place.path) : ""
                 }
 
                 Row {
@@ -951,7 +969,7 @@ FocusScope {
                 } else {
                     driveTile.selectRequested()
                     const position = driveTile.mapToItem(null, eventPoint.position.x, eventPoint.position.y)
-                    view.explorer.popupMenu(view.explorer.placeMenu(driveTile.entry.mountPoint, false), position.x, position.y)
+                    view.explorer.popupMenu(view.explorer.placeMenu(driveTile.entry.mountPoint, null), position.x, position.y)
                 }
             }
         }

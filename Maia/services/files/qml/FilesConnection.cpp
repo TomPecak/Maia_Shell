@@ -56,6 +56,27 @@ QString trashFileOf(const QString &id)
     return id.left(info) + QStringLiteral("/files/") + stem;
 }
 
+QList<PlaceData> readPlaces(capnp::List<C::Place>::Reader list)
+{
+    static const char *const kinds[] = {"home", "desktop", "documents", "downloads", "music",
+                                        "pictures", "videos", "templates", "publicShare"};
+    QList<PlaceData> places;
+    for (auto p : list) {
+        const int kind = int(p.getKind());
+        places.append({toQString(p.getName()), toQString(p.getPath()), toQString(p.getIconName()),
+                       kind >= 0 && kind < 9 ? QString::fromLatin1(kinds[kind]) : QString(), p.getHidden()});
+    }
+    return places;
+}
+
+QList<BookmarkData> readBookmarks(capnp::List<C::Bookmark>::Reader list)
+{
+    QList<BookmarkData> bookmarks;
+    for (auto b : list)
+        bookmarks.append({toQString(b.getId()), toQString(b.getName()), toQString(b.getUri()), toQString(b.getPath()), toQString(b.getIconName())});
+    return bookmarks;
+}
+
 QList<FileEntry> readTrashed(capnp::List<C::TrashedEntry>::Reader list)
 {
     QList<FileEntry> entries;
@@ -195,6 +216,32 @@ private:
     quint64 m_id;
 };
 
+class PlacesListenerImpl final : public C::PlacesListener::Server
+{
+public:
+    PlacesListenerImpl(FilesConnection *connection, quint64 id)
+        : m_connection(connection)
+        , m_id(id)
+    {
+    }
+
+protected:
+    kj::Promise<void> changed(ChangedContext context) override
+    {
+        auto p = context.getParams();
+        QList<PlaceData> places = readPlaces(p.getPlaces());
+        QList<BookmarkData> bookmarks = readBookmarks(p.getBookmarks());
+        m_connection->toGui([c = m_connection, id = m_id, places = std::move(places), bookmarks = std::move(bookmarks)] {
+            c->deliverPlaces(id, places, bookmarks);
+        });
+        return kj::READY_NOW;
+    }
+
+private:
+    FilesConnection *m_connection;
+    quint64 m_id;
+};
+
 class JobListenerImpl final : public C::JobListener::Server
 {
 public:
@@ -296,6 +343,7 @@ QString FilesConnection::defaultSocketPath()
 void FilesConnection::failAll(const QString &message)
 {
     m_subscribers.clear();
+    m_placesWatchers.clear();
     const auto jobs = std::exchange(m_jobs, {});
     JobEvent event{JobEvent::Finished};
     event.message = message;
@@ -342,7 +390,7 @@ quint64 FilesConnection::subscribe(QObject *context, DirectoryCallback callback)
 
 void FilesConnection::unsubscribe(quint64 id)
 {
-    if (id == 0 || !m_subscribers.remove(id))
+    if (id == 0 || (!m_subscribers.remove(id) && !m_placesWatchers.remove(id)))
         return;
     post([this, id](kj::TaskSet &) { m_handles.erase(id); });
 }
@@ -368,14 +416,7 @@ void FilesConnection::places(QObject *context, std::function<void(const QList<Pl
         if (!m_service)
             return;
         tasks.add(m_service->placesRequest().send().then([this, ctx, done](auto response) {
-            static const char *const kinds[] = {"home", "desktop", "documents", "downloads", "music",
-                                                "pictures", "videos", "templates", "publicShare"};
-            QList<PlaceData> list;
-            for (auto p : response.getPlaces()) {
-                const int kind = int(p.getKind());
-                list.append({toQString(p.getName()), toQString(p.getPath()), toQString(p.getIconName()),
-                             kind >= 0 && kind < 9 ? QString::fromLatin1(kinds[kind]) : QString()});
-            }
+            QList<PlaceData> list = readPlaces(response.getPlaces());
             toGui([ctx, done, list = std::move(list)] {
                 if (ctx)
                     done(list);
@@ -560,6 +601,111 @@ quint64 FilesConnection::watchTrash(QObject *context, DirectoryCallback callback
         tasks.add(promise.ignoreResult());
     });
     return id;
+}
+
+quint64 FilesConnection::watchPlaces(QObject *context, PlacesCallback callback)
+{
+    const quint64 id = m_nextId++;
+    m_placesWatchers.insert(id, {context, std::move(callback)});
+    post([this, id](kj::TaskSet &tasks) {
+        if (!m_service)
+            return;
+        auto request = m_service->watchPlacesRequest();
+        request.setListener(kj::heap<PlacesListenerImpl>(this, id));
+        auto promise = request.send();
+        m_handles.insert_or_assign(id, promise.getSubscription());
+        tasks.add(promise.ignoreResult());
+    });
+    return id;
+}
+
+void FilesConnection::deliverPlaces(quint64 id, const QList<PlaceData> &places, const QList<BookmarkData> &bookmarks)
+{
+    auto it = m_placesWatchers.constFind(id);
+    if (it == m_placesWatchers.constEnd())
+        return;
+    if (!it->context) {
+        unsubscribe(id);
+        return;
+    }
+    const PlacesCallback callback = it->callback;
+    callback(places, bookmarks);
+}
+
+void FilesConnection::resultRequest(QObject *context, Done done, std::function<kj::Promise<QString>()> send)
+{
+    if (!isConnected()) {
+        QTimer::singleShot(0, context, [done] { done(notRunning()); });
+        return;
+    }
+    post([this, ctx = QPointer<QObject>(context), done = std::move(done), send = std::move(send)](kj::TaskSet &tasks) {
+        if (!m_service)
+            return;
+        tasks.add(send().then(
+            [this, ctx, done](QString error) {
+                toGui([ctx, done, error] {
+                    if (ctx)
+                        done(error);
+                });
+            },
+            [this, ctx, done](kj::Exception &&e) {
+                const QString error = QString::fromUtf8(e.getDescription().cStr());
+                toGui([ctx, done, error] {
+                    if (ctx)
+                        done(error);
+                });
+            }));
+    });
+}
+
+void FilesConnection::addBookmark(const QString &path, const QString &name, const QString &before, QObject *context, Done done)
+{
+    resultRequest(context, std::move(done), [this, path, name, before] {
+        auto request = m_service->addBookmarkRequest();
+        request.setPath(path.toUtf8().constData());
+        request.setName(name.toUtf8().constData());
+        request.setBefore(before.toUtf8().constData());
+        return request.send().then([](auto response) { return resultError(response.getResult()); });
+    });
+}
+
+void FilesConnection::removeBookmark(const QString &id, QObject *context, Done done)
+{
+    resultRequest(context, std::move(done), [this, id] {
+        auto request = m_service->removeBookmarkRequest();
+        request.setId(id.toUtf8().constData());
+        return request.send().then([](auto response) { return resultError(response.getResult()); });
+    });
+}
+
+void FilesConnection::renameBookmark(const QString &id, const QString &name, QObject *context, Done done)
+{
+    resultRequest(context, std::move(done), [this, id, name] {
+        auto request = m_service->renameBookmarkRequest();
+        request.setId(id.toUtf8().constData());
+        request.setName(name.toUtf8().constData());
+        return request.send().then([](auto response) { return resultError(response.getResult()); });
+    });
+}
+
+void FilesConnection::moveBookmark(const QString &id, const QString &before, QObject *context, Done done)
+{
+    resultRequest(context, std::move(done), [this, id, before] {
+        auto request = m_service->moveBookmarkRequest();
+        request.setId(id.toUtf8().constData());
+        request.setBefore(before.toUtf8().constData());
+        return request.send().then([](auto response) { return resultError(response.getResult()); });
+    });
+}
+
+void FilesConnection::setPlaceHidden(const QString &path, bool hidden, QObject *context, Done done)
+{
+    resultRequest(context, std::move(done), [this, path, hidden] {
+        auto request = m_service->setPlaceHiddenRequest();
+        request.setPath(path.toUtf8().constData());
+        request.setHidden(hidden);
+        return request.send().then([](auto response) { return resultError(response.getResult()); });
+    });
 }
 
 quint64 FilesConnection::startJob(JobKind kind, const QStringList &items, const QString &destination, int policy,

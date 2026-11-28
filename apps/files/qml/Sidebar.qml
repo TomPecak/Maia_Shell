@@ -6,9 +6,11 @@ import QtQuick.Templates as T
 import LumenFrontend
 import Maia.Files
 
-// Navigation pane: Home, the folders of Quick access (XDG folders from the service), This PC
-// with the home folder, the file system and the drives (expandable), and the Recycle Bin. The current place is highlighted;
-// the middle button opens a place in a new tab, the right button shows its menu.
+// Navigation pane: Home; Places (the standard folders: Desktop, Documents…, which the user can
+// hide); Bookmarks (the user's own folders, with their labels, in their order: KDE's places
+// file, the same as Dolphin's); This PC with the home folder, the file system and the drives
+// (expandable); the Recycle Bin. The current place is highlighted; the middle button opens a
+// place in a new tab, the right button shows its menu.
 Item {
     id: sidebar
 
@@ -36,7 +38,7 @@ Item {
 
             NavItem { path: "start"; label: qsTr("Home") }
 
-            NavDivider {}
+            SectionHeader { text: qsTr("Places") }
 
             Repeater {
                 model: Explorer.quickAccess
@@ -45,8 +47,35 @@ Item {
                     required property string modelData
 
                     path: modelData
-                    pinned: true
                 }
+            }
+
+            SectionHeader { text: qsTr("Bookmarks") }
+
+            Repeater {
+                model: Files.bookmarks
+
+                delegate: NavItem {
+                    required property var modelData
+
+                    path: modelData.path
+                    label: modelData.name
+                    bookmark: modelData
+                    customIcon: modelData.iconName
+                }
+            }
+
+            // Where the bookmarks will be, while there are none
+            LText {
+                x: 26 + Theme.spacingS
+                width: parent.width - x - Theme.spacingS
+                height: visible ? implicitHeight + Theme.spacingS : 0
+                visible: Files.bookmarks.length === 0
+                text: qsTr("Pin a folder to keep it here")
+                font.pixelSize: Theme.fontCaption
+                color: Theme.textTertiary
+                wrapMode: Text.Wrap
+                elide: Text.ElideNone
             }
 
             NavDivider {}
@@ -101,7 +130,10 @@ Item {
         property string path
         property string label: Explorer.revision >= 0 ? Explorer.displayName(path) : ""
         property int depth: 0
-        property bool pinned: false
+        // A bookmark ({ id, name, path, iconName }), or null for the other places
+        property var bookmark: null
+        property string customIcon: ""
+        readonly property bool pinned: bookmark !== null
         property bool expandable: false
         property bool expanded: false
         readonly property bool current: sidebar.tab && !sidebar.tab.searching && sidebar.tab.path === path
@@ -124,7 +156,7 @@ Item {
                     sidebar.explorer.newTab(item.path)
                 } else {
                     const position = item.mapToItem(null, eventPoint.position.x, eventPoint.position.y)
-                    sidebar.explorer.popupMenu(sidebar.explorer.placeMenu(item.path, item.pinned), position.x, position.y)
+                    sidebar.explorer.popupMenu(sidebar.explorer.placeMenu(item.path, item.bookmark), position.x, position.y)
                 }
             }
         }
@@ -183,7 +215,8 @@ Item {
 
                 x: 26 + item.depth * 16
                 anchors.verticalCenter: parent.verticalCenter
-                iconName: Explorer.revision >= 0 ? Explorer.folderIcon(item.path) : ""
+                iconName: item.customIcon.length > 0 && item.customIcon !== "folder" ? item.customIcon
+                        : Explorer.revision >= 0 ? Explorer.folderIcon(item.path) : ""
                 size: 16
             }
 
@@ -210,6 +243,18 @@ Item {
                 opacity: item.hovered || item.current ? 1 : 0.55
             }
         }
+    }
+
+    // The title of a group of places, Fluent's way: small, dimmed, above its items
+    component SectionHeader: LText {
+        x: Theme.spacingL
+        width: parent ? parent.width - 2 * Theme.spacingL : 0
+        height: 30
+        topPadding: Theme.spacingS
+        verticalAlignment: Text.AlignVCenter
+        font.pixelSize: Theme.fontCaption
+        font.weight: Font.DemiBold
+        color: Theme.textSecondary
     }
 
     component NavDivider: Item {

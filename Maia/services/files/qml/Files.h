@@ -34,8 +34,12 @@ class Files : public QObject
     Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)
     Q_PROPERTY(QString homePath READ homePath NOTIFY homePathChanged)
     Q_PROPERTY(QString trashLocation READ trashLocation CONSTANT)
-    // [{ name, path, iconName, kind }]: home first, then the XDG folders that exist
+    // The standard places, followed live: [{ name, path, iconName, kind, hidden }], home first,
+    // then the XDG folders that exist. The user can only hide one (setPlaceHidden).
     Q_PROPERTY(QVariantList places READ places NOTIFY placesChanged)
+    // The user's bookmarks, in their order, followed live: [{ id, name, uri, path, iconName }]
+    // (KDE's user-places.xbel: the same ones as Dolphin's)
+    Q_PROPERTY(QVariantList bookmarks READ bookmarks NOTIFY bookmarksChanged)
     // [{ name, mountPoint, device, fsType, total, free, removable, isRoot }]
     Q_PROPERTY(QVariantList drives READ drives NOTIFY drivesChanged)
     // Recently used files, newest first (entries as maps); read by refreshRecent()
@@ -53,6 +57,7 @@ public:
     QString homePath() const { return m_homePath; }
     static QString trashLocation() { return QStringLiteral("trash:"); }
     QVariantList places() const { return m_places; }
+    QVariantList bookmarks() const { return m_bookmarks; }
     QVariantList drives() const { return m_drives; }
     QVariantList recent() const { return m_recent; }
     QList<QObject *> jobs() const;
@@ -67,6 +72,16 @@ public:
     Q_INVOKABLE void createFolder(const QString &parent, const QString &baseName, const QJSValue &callback = {});
     // callback(error): "" when done
     Q_INVOKABLE void rename(const QString &parent, const QString &oldName, const QString &newName, const QJSValue &callback = {});
+
+    // Bookmarks; callback(error): "" when done. before: the id of a bookmark, "" the end.
+    // Adding a standard place shows it again when it was hidden.
+    Q_INVOKABLE void addBookmark(const QString &path, const QString &name = {}, const QString &before = {}, const QJSValue &callback = {});
+    Q_INVOKABLE void removeBookmark(const QString &id, const QJSValue &callback = {});
+    Q_INVOKABLE void renameBookmark(const QString &id, const QString &name, const QJSValue &callback = {});
+    Q_INVOKABLE void moveBookmark(const QString &id, const QString &before, const QJSValue &callback = {});
+    Q_INVOKABLE void setPlaceHidden(const QString &path, bool hidden, const QJSValue &callback = {});
+    // The bookmark of a path ({} none)
+    Q_INVOKABLE QVariantMap bookmarkOf(const QString &path) const;
 
     // Jobs. conflicts: "ask" (the job's questions), "replace", "skip", "keepBoth"
     Q_INVOKABLE MaiaFiles::FileJob *copy(const QStringList &sources, const QString &destination, const QString &conflicts = QStringLiteral("ask"));
@@ -88,6 +103,7 @@ Q_SIGNALS:
     void connectedChanged();
     void homePathChanged();
     void placesChanged();
+    void bookmarksChanged();
     void drivesChanged();
     void recentChanged();
     void jobsChanged();
@@ -101,6 +117,8 @@ private:
 
     QString m_homePath;
     QVariantList m_places;
+    QVariantList m_bookmarks;
+    quint64 m_placesWatch = 0;
     QVariantList m_drives;
     QVariantList m_recent;
     int m_recentLimit = 0;

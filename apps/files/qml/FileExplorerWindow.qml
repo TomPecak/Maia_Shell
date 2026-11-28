@@ -385,6 +385,8 @@ Window {
               action: () => currentTab.showHidden = !currentTab.showHidden },
             { text: qsTr("Details pane"), checked: detailsPaneVisible, shortcut: "Alt+Shift+P",
               action: () => detailsPaneVisible = !detailsPaneVisible },
+            { text: qsTr("Show hidden places"), icon: "view-visible-symbolic", enabled: hasHiddenPlaces,
+              action: () => showHiddenPlaces() },
             separator,
             { text: qsTr("Dark mode"), checked: Theme.dark, shortcut: "Ctrl+Shift+D",
               action: () => Theme.setDark(!Theme.dark) }
@@ -430,6 +432,8 @@ Window {
         }
         if (tab.searching && single)
             items.push({ text: qsTr("Open file location"), icon: "folder-open-symbolic", action: () => openLocation(entries[0]) })
+        if (folder)
+            items.push(...bookmarkItems(entries[0].path))
         items.push(separator,
             { text: qsTr("Cut"), icon: "edit-cut-symbolic", shortcut: "Ctrl+X", enabled: tab.canModify, action: () => copySelection(true) },
             { text: qsTr("Copy"), icon: "edit-copy-symbolic", shortcut: "Ctrl+C", action: () => copySelection(false) },
@@ -463,13 +467,46 @@ Window {
             { text: qsTr("Refresh"), icon: "view-refresh-symbolic", shortcut: "F5", action: () => refresh() },
             { text: qsTr("Select all"), icon: "edit-select-all-symbolic", shortcut: "Ctrl+A", enabled: tab.count > 0, action: () => tab.selectAll() },
             separator,
+            ...bookmarkItems(tab.path),
             { text: qsTr("Open in Terminal"), icon: "utilities-terminal-symbolic", enabled: tab.isFolder, action: () => openTerminal(tab.path) },
             { text: qsTr("Properties"), icon: "document-properties-symbolic", action: () => { tab.clearSelection(); detailsPaneVisible = true } }
         ])
     }
 
-    // Menu of a place (navigation pane, Quick access, drives)
-    function placeMenu(path, pinned) {
+    // --- Bookmarks and places of the navigation pane ---
+
+    // Pin, unpin, label (a bookmark), hide (a standard place); [] for what is neither a folder nor
+    // a place
+    function bookmarkItems(path) {
+        if (!Explorer.isFolderPath(path) || path === Files.homePath || path === "/")
+            return []
+        const bookmark = Files.bookmarkOf(path)
+        if (bookmark.id) {
+            return [
+                { text: qsTr("Change label…"), icon: "edit-rename-symbolic", action: () => labelDialog.ask(bookmark) },
+                { text: qsTr("Remove from Bookmarks"), icon: "pin-symbolic",
+                  action: () => Files.removeBookmark(bookmark.id, error => { if (error.length > 0) showToast(error) }) }
+            ]
+        }
+        if (Files.places.some(place => place.path === path && !place.hidden)) {
+            return [{ text: qsTr("Hide from Places"), icon: "pin-symbolic",
+                      action: () => Files.setPlaceHidden(path, true, error => { if (error.length > 0) showToast(error) }) }]
+        }
+        return [{ text: qsTr("Pin to Bookmarks"), icon: "pin-symbolic",
+                  action: () => Files.addBookmark(path, "", "", error => { if (error.length > 0) showToast(error) }) }]
+    }
+
+    readonly property bool hasHiddenPlaces: Files.places.some(place => place.hidden)
+
+    function showHiddenPlaces() {
+        for (const place of Files.places) {
+            if (place.hidden)
+                Files.setPlaceHidden(place.path, false)
+        }
+    }
+
+    // Menu of a place (navigation pane, Quick access, drives); bookmark: its entry, or null
+    function placeMenu(path, bookmark) {
         const items = [
             { text: qsTr("Open"), icon: "document-open-symbolic", action: () => currentTab.navigate(path) },
             { text: qsTr("Open in new tab"), icon: "tab-new-symbolic", action: () => newTab(path) },
@@ -477,7 +514,8 @@ Window {
         ]
         if (Explorer.isTrash(path))
             return items.concat([separator, { text: qsTr("Empty Recycle Bin"), icon: "trash-empty-symbolic", action: () => emptyTrash() }])
-        return items.concat([
+        const pinning = bookmarkItems(path)
+        return items.concat(pinning.length > 0 ? [separator].concat(pinning) : [], [
             separator,
             { text: qsTr("Properties"), icon: "document-properties-symbolic", action: () => {
                 currentTab.navigate(path)
@@ -942,6 +980,18 @@ Window {
             const job = ids.length === 0 ? Files.emptyTrash() : Files.purge(ids)
             job.finished.connect(() => { if (!job.ok) explorer.showToast(job.message) })
         }
+    }
+
+    // A bookmark's own label (the folder's name by default), as Dolphin has it
+    LabelDialog {
+        id: labelDialog
+
+        anchors.fill: parent
+        z: 95
+        onAccepted: (bookmark, label) => Files.renameBookmark(bookmark.id, label, error => {
+            if (error.length > 0)
+                explorer.showToast(error)
+        })
     }
 
     // "Choose another app": every application, the ones for the type first, and the choice of a

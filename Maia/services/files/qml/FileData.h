@@ -41,11 +41,23 @@ struct FileEntry {
 // "/home/a" + "b" → "/home/a/b", "/" + "b" → "/b"
 QString joinPath(const QString &folder, const QString &name);
 
+// A standard place (the home folder, an XDG folder): the user can only hide it
 struct PlaceData {
     QString name;
     QString path;
     QString iconName;
     QString kind; // "home", "desktop", "documents", "downloads", "music", "pictures", "videos", "templates", "publicShare"
+    bool hidden = false;
+    QVariantMap toMap() const;
+};
+
+// One of the user's bookmarks (in KDE's user-places.xbel, shared with Dolphin)
+struct BookmarkData {
+    QString id;
+    QString name;
+    QString uri;
+    QString path; // "" for other schemes than file://
+    QString iconName;
     QVariantMap toMap() const;
 };
 

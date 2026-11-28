@@ -50,6 +50,18 @@ QVariantMap PlaceData::toMap() const
         {QStringLiteral("path"), path},
         {QStringLiteral("iconName"), iconName},
         {QStringLiteral("kind"), kind},
+        {QStringLiteral("hidden"), hidden},
+    };
+}
+
+QVariantMap BookmarkData::toMap() const
+{
+    return {
+        {QStringLiteral("id"), id},
+        {QStringLiteral("name"), name},
+        {QStringLiteral("uri"), uri},
+        {QStringLiteral("path"), path},
+        {QStringLiteral("iconName"), iconName},
     };
 }
 

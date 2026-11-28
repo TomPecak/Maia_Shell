@@ -75,8 +75,10 @@ QStringList Explorer::quickAccess() const
     if (!m_files)
         return list;
     for (const QVariant &place : m_files->places()) {
-        const QString path = mapOf(place).value(QStringLiteral("path")).toString();
-        if (path != m_files->homePath())
+        const QVariantMap map = mapOf(place);
+        const QString path = map.value(QStringLiteral("path")).toString();
+        // Hidden by the user (here or in Dolphin)
+        if (path != m_files->homePath() && !map.value(QStringLiteral("hidden")).toBool())
             list.append(path);
     }
     return list;

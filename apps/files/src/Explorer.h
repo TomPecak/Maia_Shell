@@ -32,7 +32,7 @@ class Explorer : public QObject
     Q_PROPERTY(QString startPage READ startPage CONSTANT)
     Q_PROPERTY(QString computerPage READ computerPage CONSTANT)
     Q_PROPERTY(QString trashLocation READ trashLocation CONSTANT)
-    // The XDG folders of Quick access (without the home folder)
+    // The standard places of the sidebars: the XDG folders the user did not hide (not the home folder)
     Q_PROPERTY(QStringList quickAccess READ quickAccess NOTIFY revisionChanged)
     // The paths on the clipboard (files copied or cut here or in another file manager)
     Q_PROPERTY(QStringList clipboardPaths READ clipboardPaths NOTIFY clipboardChanged)

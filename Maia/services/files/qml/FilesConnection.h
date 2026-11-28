@@ -53,7 +53,18 @@ public:
     quint64 search(const QString &path, const QString &query, QObject *context, DirectoryCallback callback);
     // The trash as a folder: entries with trashId; Removed names are ids
     quint64 watchTrash(QObject *context, DirectoryCallback callback);
+    // The standard places and the bookmarks, whole, at once and after every change
+    using PlacesCallback = std::function<void(const QList<PlaceData> &, const QList<BookmarkData> &)>;
+    quint64 watchPlaces(QObject *context, PlacesCallback callback);
     void unsubscribe(quint64 id);
+
+    // --- Bookmarks (the answer's error "" when done) ---
+    using Done = std::function<void(const QString &error)>;
+    void addBookmark(const QString &path, const QString &name, const QString &before, QObject *context, Done done);
+    void removeBookmark(const QString &id, QObject *context, Done done);
+    void renameBookmark(const QString &id, const QString &name, QObject *context, Done done);
+    void moveBookmark(const QString &id, const QString &before, QObject *context, Done done);
+    void setPlaceHidden(const QString &path, bool hidden, QObject *context, Done done);
 
     // --- Jobs ---
     enum class JobKind { Copy, Move, Trash, Restore, Purge, EmptyTrash };
@@ -73,10 +84,15 @@ private:
     friend class DirectoryListenerImpl;
     friend class TrashListenerImpl;
     friend class JobListenerImpl;
+    friend class PlacesListenerImpl;
 
     struct Subscriber {
         QPointer<QObject> context;
         DirectoryCallback callback;
+    };
+    struct PlacesWatcher {
+        QPointer<QObject> context;
+        PlacesCallback callback;
     };
     struct Job {
         QPointer<QObject> context;
@@ -86,10 +102,13 @@ private:
     // GUI thread
     void deliverDirectory(quint64 id, const DirectoryEvent &event);
     void deliverJob(quint64 id, const JobEvent &event);
+    void deliverPlaces(quint64 id, const QList<PlaceData> &places, const QList<BookmarkData> &bookmarks);
+    void resultRequest(QObject *context, Done done, std::function<kj::Promise<QString>()> send);
     quint64 subscribe(QObject *context, DirectoryCallback callback);
     void failAll(const QString &message);
 
     QHash<quint64, Subscriber> m_subscribers;
+    QHash<quint64, PlacesWatcher> m_placesWatchers;
     QHash<quint64, Job> m_jobs;
     quint64 m_nextId = 1; // GUI thread only
 
