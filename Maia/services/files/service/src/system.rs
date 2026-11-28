@@ -1,5 +1,4 @@
-//! What the system says: the places (home and the XDG folders), the mounted drives, the recent
-//! files. Blocking: called on blocking threads.
+//! What the system says: the mounted drives, the recent files (the places: bookmarks.rs). Blocking: called on blocking threads.
 
 use std::collections::HashMap;
 use std::fs;
@@ -7,30 +6,6 @@ use std::path::{Path, PathBuf};
 
 use crate::Context;
 use crate::entry::{self, EntryInfo};
-use crate::files_capnp::PlaceKind;
-
-pub struct Place {
-    pub name: String,
-    pub path: String,
-    pub icon_name: String,
-    pub kind: PlaceKind,
-}
-
-/// Home, then the XDG folders that exist (their names as the user named them)
-pub fn places(context: &Context) -> Vec<Place> {
-    context
-        .special
-        .places()
-        .into_iter()
-        .filter(|(path, _, _)| path.is_dir())
-        .map(|(path, kind, icon)| Place {
-            name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into()),
-            path: path.to_string_lossy().into_owned(),
-            icon_name: icon.to_string(),
-            kind,
-        })
-        .collect()
-}
 
 pub struct Drive {
     pub name: String,
@@ -170,7 +145,7 @@ fn attribute(tag: &str, name: &str) -> Option<String> {
     Some(tag[start..end].replace("&amp;", "&").replace("&apos;", "'").replace("&quot;", "\""))
 }
 
-fn percent_decode(text: &str) -> String {
+pub(crate) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

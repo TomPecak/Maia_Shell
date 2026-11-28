@@ -28,6 +28,8 @@ notify = "8.2.0"
 trash = "5.2.9"
 # shared-mime-info (Maia/services/shared/mime, also the apps service's)
 maia-mime = { path = "../../shared/mime" }
+# KDE's file of places (user-places.xbel, XML)
+roxmltree = "0.21"
 # access() and statvfs() without unsafe code
 rustix = { version = "1.1", features = ["fs"] }
 # A copy keeps the time of the original

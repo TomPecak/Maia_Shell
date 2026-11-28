@@ -378,6 +378,7 @@ dependencies = [
  "futures",
  "maia-mime",
  "notify",
+ "roxmltree",
  "rustix",
  "tokio",
  "tokio-util",

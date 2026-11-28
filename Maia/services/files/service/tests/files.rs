@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use capnp_rpc::{RpcSystem, rpc_twoparty_capnp::Side, twoparty};
 use futures::AsyncReadExt;
 use maia_files::files_capnp::{
-    ConflictChoice, ConflictPolicy, PlaceKind, TransferMode, directory_listener, entry, file_service, job_listener, subscription,
-    trash_listener, trashed_entry,
+    ConflictChoice, ConflictPolicy, PlaceKind, TransferMode, directory_listener, entry, file_service, job_listener, places_listener,
+    subscription, trash_listener, trashed_entry,
 };
 use tokio_util::compat::TokioAsyncReadCompatExt;
 
@@ -640,5 +640,113 @@ fn a_client_that_goes_away_ends_its_watches() {
         tokio::time::sleep(Duration::from_millis(100)).await;
         let files = sandbox.connect().await;
         assert!(files.info_request().send().promise.await.is_ok());
+    });
+}
+
+// --- Places and bookmarks ---
+
+#[derive(Default)]
+struct Sidebar {
+    changes: usize,
+    hidden: Vec<String>,
+    bookmarks: Vec<(String, String, String)>, // id, name, path
+}
+
+#[derive(Clone, Default)]
+struct PlacesListener(Rc<RefCell<Sidebar>>);
+
+impl places_listener::Server for PlacesListener {
+    async fn changed(self: Rc<Self>, params: places_listener::ChangedParams, _: places_listener::ChangedResults) -> Result<(), capnp::Error> {
+        let params = params.get()?;
+        let mut sidebar = self.0.borrow_mut();
+        sidebar.changes += 1;
+        sidebar.hidden = params.get_places()?.iter().filter(|p| p.get_hidden()).map(|p| p.get_path().unwrap().to_string().unwrap()).collect();
+        sidebar.bookmarks = params
+            .get_bookmarks()?
+            .iter()
+            .map(|b| (b.get_id().unwrap().to_string().unwrap(), b.get_name().unwrap().to_string().unwrap(), b.get_path().unwrap().to_string().unwrap()))
+            .collect();
+        Ok(())
+    }
+}
+
+impl PlacesListener {
+    fn names(&self) -> Vec<String> {
+        self.0.borrow().bookmarks.iter().map(|b| b.1.clone()).collect()
+    }
+    fn id(&self, name: &str) -> String {
+        self.0.borrow().bookmarks.iter().find(|b| b.1 == name).map(|b| b.0.clone()).unwrap_or_default()
+    }
+}
+
+#[test]
+fn bookmarks_in_kdes_file_followed_live() {
+    let sandbox = Sandbox::start("bookmarks");
+    std::fs::create_dir_all(sandbox.path("Code/maia")).unwrap();
+    std::fs::create_dir_all(sandbox.path("Photos")).unwrap();
+    local(async {
+        let files = sandbox.connect().await;
+        let sidebar = PlacesListener::default();
+        let mut request = files.watch_places_request();
+        request.get().set_listener(capnp_rpc::new_client(sidebar.clone()));
+        let _subscription = request.send().promise.await.unwrap();
+        until("the first list", || sidebar.0.borrow().changes > 0).await;
+        assert!(sidebar.names().is_empty());
+
+        let add = |path: String, name: &str, before: String| {
+            let mut request = files.add_bookmark_request();
+            request.get().set_path(path.as_str());
+            request.get().set_name(name);
+            request.get().set_before(before.as_str());
+            request.send().promise
+        };
+        let reply = add(sandbox.text("Code/maia"), "", String::new()).await.unwrap();
+        assert!(reply.get().unwrap().get_result().unwrap().get_ok());
+        until("the bookmark", || sidebar.names() == ["maia"]).await;
+        add(sandbox.text("Photos"), "Zdjęcia", sidebar.id("maia")).await.unwrap();
+        until("the second, first", || sidebar.names() == ["Zdjęcia", "maia"]).await;
+        // In KDE's file, where Dolphin reads it
+        let file = sandbox.path(".local/share/user-places.xbel");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("<title>Zdjęcia</title>") && text.contains("trash:/"), "{text}");
+        // The same folder twice: refused
+        let reply = add(sandbox.text("Photos"), "", String::new()).await.unwrap();
+        assert!(!reply.get().unwrap().get_result().unwrap().get_ok());
+
+        let mut request = files.rename_bookmark_request();
+        request.get().set_id(sidebar.id("maia").as_str());
+        request.get().set_name("Maia Shell");
+        request.send().promise.await.unwrap();
+        until("the new name", || sidebar.names() == ["Zdjęcia", "Maia Shell"]).await;
+
+        let mut request = files.move_bookmark_request();
+        request.get().set_id(sidebar.id("Zdjęcia").as_str());
+        request.get().set_before("");
+        request.send().promise.await.unwrap();
+        until("the new order", || sidebar.names() == ["Maia Shell", "Zdjęcia"]).await;
+
+        // A standard place is hidden, not removed
+        let mut request = files.set_place_hidden_request();
+        request.get().set_path(sandbox.text("Documents").as_str());
+        request.get().set_hidden(true);
+        let reply = request.send().promise.await.unwrap();
+        assert!(reply.get().unwrap().get_result().unwrap().get_ok());
+        until("Documents hidden", || sidebar.0.borrow().hidden == [sandbox.text("Documents")]).await;
+        // Pinning it again shows it
+        add(sandbox.text("Documents"), "", String::new()).await.unwrap();
+        until("Documents shown", || sidebar.0.borrow().hidden.is_empty()).await;
+        assert_eq!(sidebar.names(), ["Maia Shell", "Zdjęcia"]);
+
+        // Dolphin changes the file: heard here
+        let text = std::fs::read_to_string(&file).unwrap().replace("<title>Zdjęcia</title>", "<title>Photos from KDE</title>");
+        let temporary = sandbox.path(".local/share/user-places.xbel.tmp");
+        std::fs::write(&temporary, text).unwrap();
+        std::fs::rename(&temporary, &file).unwrap();
+        until("KDE's change", || sidebar.names() == ["Maia Shell", "Photos from KDE"]).await;
+
+        let mut request = files.remove_bookmark_request();
+        request.get().set_id(sidebar.id("Maia Shell").as_str());
+        request.send().promise.await.unwrap();
+        until("one left", || sidebar.names() == ["Photos from KDE"]).await;
     });
 }

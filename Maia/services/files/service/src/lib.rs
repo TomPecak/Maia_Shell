@@ -8,7 +8,8 @@
 //!   file manager ──Cap'n Proto: FileService──► rpc.rs ──► watch.rs  folders (inotify), search
 //!   (Maia.Files)  ◄── batches, changes, progress ──┘  ├──► ops.rs    new folder, rename, copy, move
 //!                                                     ├──► trash.rs  the freedesktop trash
-//!                                                     └──► system.rs places, drives, recent files
+//!                                                     ├──► system.rs   drives, recent files
+//!                                                     └──► bookmarks.rs places and bookmarks (KDE's user-places.xbel)
 //!   entry.rs: one entry (stat, its type from mime.rs: shared-mime-info, names, icons)
 //! ```
 //!
@@ -21,6 +22,7 @@ pub mod files_capnp {
     include!(concat!(env!("OUT_DIR"), "/files_capnp.rs"));
 }
 
+pub mod bookmarks;
 pub mod entry;
 // The type database, shared with the apps service
 pub use maia_mime as mime;
@@ -36,11 +38,17 @@ pub mod watch;
 pub struct Context {
     pub special: entry::SpecialFolders,
     pub mime: mime::MimeDb,
+    /// One change of the file of places at a time (read, change, replace)
+    pub places_lock: std::sync::Mutex<()>,
 }
 
 impl Context {
     /// Reads the type database. Blocking (a few ms).
     pub fn load() -> Context {
-        Context { special: entry::SpecialFolders::new(), mime: mime::MimeDb::load(&data_dirs(), languages()) }
+        Context {
+            special: entry::SpecialFolders::new(),
+            mime: mime::MimeDb::load(&data_dirs(), languages()),
+            places_lock: std::sync::Mutex::new(()),
+        }
     }
 }

@@ -12,7 +12,7 @@ use tokio_util::compat::TokioAsyncReadCompatExt;
 
 use crate::files_capnp::{TransferMode, file_service, result};
 use crate::subscription::{Cancel, Handle};
-use crate::{Context, entry, ops, system, trash, watch};
+use crate::{Context, bookmarks, entry, ops, system, trash, watch};
 
 fn text(reader: capnp::Result<capnp::text::Reader>) -> capnp::Result<String> {
     Ok(reader?.to_string()?)
@@ -62,14 +62,15 @@ impl file_service::Server for Service {
 
     async fn places(self: Rc<Self>, _: file_service::PlacesParams, mut results: file_service::PlacesResults) -> Result<(), capnp::Error> {
         let context = self.context.clone();
-        let places = blocking(move || system::places(&context)).await?;
-        let mut list = results.get().init_places(places.len() as u32);
-        for (i, place) in places.iter().enumerate() {
+        let state = blocking(move || bookmarks::read(&bookmarks::file(), &context.special)).await?;
+        let mut list = results.get().init_places(state.places.len() as u32);
+        for (i, place) in state.places.iter().enumerate() {
             let mut p = list.reborrow().get(i as u32);
             p.set_name(&place.name);
             p.set_path(&place.path);
             p.set_icon_name(&place.icon_name);
             p.set_kind(place.kind);
+            p.set_hidden(place.hidden);
         }
         Ok(())
     }
@@ -229,6 +230,83 @@ impl file_service::Server for Service {
         ops::run_job(params.get_listener()?, cancel.clone(), move |_| trash::purge(Some(&ids)));
         results.get().set_job(Handle::client(cancel));
         Ok(())
+    }
+
+    async fn watch_places(
+        self: Rc<Self>,
+        params: file_service::WatchPlacesParams,
+        mut results: file_service::WatchPlacesResults,
+    ) -> Result<(), capnp::Error> {
+        let cancel = Cancel::new();
+        bookmarks::watch(params.get()?.get_listener()?, self.context.clone(), cancel.clone());
+        results.get().set_subscription(Handle::client(cancel));
+        Ok(())
+    }
+
+    async fn add_bookmark(self: Rc<Self>, params: file_service::AddBookmarkParams, mut results: file_service::AddBookmarkResults) -> Result<(), capnp::Error> {
+        let params = params.get()?;
+        let (path, name, before) = (text(params.get_path())?, text(params.get_name())?, text(params.get_before())?);
+        let outcome = self.change_places(move |file, special| bookmarks::add(file, special, &path, &name, &before)).await?;
+        write_result(results.get().init_result(), &outcome);
+        Ok(())
+    }
+
+    async fn remove_bookmark(
+        self: Rc<Self>,
+        params: file_service::RemoveBookmarkParams,
+        mut results: file_service::RemoveBookmarkResults,
+    ) -> Result<(), capnp::Error> {
+        let id = text(params.get()?.get_id())?;
+        let outcome = self.change_places(move |file, special| bookmarks::remove(file, special, &id)).await?;
+        write_result(results.get().init_result(), &outcome);
+        Ok(())
+    }
+
+    async fn rename_bookmark(
+        self: Rc<Self>,
+        params: file_service::RenameBookmarkParams,
+        mut results: file_service::RenameBookmarkResults,
+    ) -> Result<(), capnp::Error> {
+        let params = params.get()?;
+        let (id, name) = (text(params.get_id())?, text(params.get_name())?);
+        let outcome = self.change_places(move |file, special| bookmarks::rename(file, special, &id, &name)).await?;
+        write_result(results.get().init_result(), &outcome);
+        Ok(())
+    }
+
+    async fn move_bookmark(self: Rc<Self>, params: file_service::MoveBookmarkParams, mut results: file_service::MoveBookmarkResults) -> Result<(), capnp::Error> {
+        let params = params.get()?;
+        let (id, before) = (text(params.get_id())?, text(params.get_before())?);
+        let outcome = self.change_places(move |file, special| bookmarks::move_before(file, special, &id, &before)).await?;
+        write_result(results.get().init_result(), &outcome);
+        Ok(())
+    }
+
+    async fn set_place_hidden(
+        self: Rc<Self>,
+        params: file_service::SetPlaceHiddenParams,
+        mut results: file_service::SetPlaceHiddenResults,
+    ) -> Result<(), capnp::Error> {
+        let params = params.get()?;
+        let (path, hidden) = (text(params.get_path())?, params.get_hidden());
+        let outcome = self.change_places(move |file, special| bookmarks::set_place_hidden(file, special, &path, hidden)).await?;
+        write_result(results.get().init_result(), &outcome);
+        Ok(())
+    }
+}
+
+impl Service {
+    /// A change of the file of places, one at a time, on a blocking thread
+    async fn change_places(
+        &self,
+        change: impl FnOnce(&std::path::Path, &crate::entry::SpecialFolders) -> Result<(), String> + Send + 'static,
+    ) -> Result<Result<(), String>, capnp::Error> {
+        let context = self.context.clone();
+        blocking(move || {
+            let _one_at_a_time = context.places_lock.lock().unwrap_or_else(|e| e.into_inner());
+            change(&bookmarks::file(), &context.special)
+        })
+        .await
     }
 }
 

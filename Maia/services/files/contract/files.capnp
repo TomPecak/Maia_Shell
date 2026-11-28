@@ -49,11 +49,25 @@ struct Entry {
   symlinkTarget @13 :Text;  # where a link points, "" none
 }
 
+# A standard place: the home folder or an XDG folder, as the system has them (user-dirs.dirs).
+# The user can only hide one from the sidebars, not remove or rename it.
 struct Place {
   name @0 :Text;            # the folder's name ("Documents", in the user's own language)
   path @1 :Text;
   iconName @2 :Text;
   kind @3 :PlaceKind;
+  hidden @4 :Bool;          # hidden from the sidebars by the user
+}
+
+# One of the user's bookmarks (pinned folders): any folder they chose, in their order.
+# Kept in KDE's file of places ($XDG_DATA_HOME/user-places.xbel), so Dolphin and KDE's file
+# dialogs show the same ones.
+struct Bookmark {
+  id @0 :Text;              # for the changes below
+  name @1 :Text;            # the user's name for it (the folder's name at first)
+  uri @2 :Text;             # "file:///home/anna/Projekty", or another scheme
+  path @3 :Text;            # the local path; "" for other schemes
+  iconName @4 :Text;
 }
 
 enum PlaceKind {
@@ -104,6 +118,12 @@ interface DirectoryListener {
   failed @5 (message :Text);                # no such folder, no permission, the folder went away
 }
 
+interface PlacesListener {
+  # The standard places and the bookmarks, whole, at the start and after every change (also one
+  # made by Dolphin or another program)
+  changed @0 (places :List(Place), bookmarks :List(Bookmark));
+}
+
 interface TrashListener {
   snapshot @0 (entries :List(TrashedEntry));
   changes @1 (added :List(TrashedEntry), removed :List(Text));   # removed: ids
@@ -145,7 +165,7 @@ enum TransferMode {
 
 interface FileService {
   info @0 () -> (homePath :Text, serviceVersion :Text);
-  places @1 () -> (places :List(Place));                # home and the XDG folders that exist
+  places @1 () -> (places :List(Place));                # home and the XDG folders that exist (see watchPlaces)
   drives @2 () -> (drives :List(Drive));                # mounted file systems of disks
   recent @3 (limit :UInt32) -> (entries :List(Entry));  # recently used files that still exist, newest first
   stat @4 (path :Text) -> (entry :Entry, result :Result);
@@ -168,4 +188,14 @@ interface FileService {
   restore @12 (ids :List(Text), listener :JobListener) -> (job :Subscription);
   emptyTrash @13 (listener :JobListener) -> (job :Subscription);
   purge @14 (ids :List(Text), listener :JobListener) -> (job :Subscription);   # gone for good
+
+  # The sidebars: the standard places and the user's bookmarks, followed live
+  watchPlaces @15 (listener :PlacesListener) -> (subscription :Subscription);
+  # A folder as a bookmark, before the bookmark `before` ("" at the end); name "" the folder's.
+  # A standard place is not added but shown again when it was hidden.
+  addBookmark @16 (path :Text, name :Text, before :Text) -> (result :Result);
+  removeBookmark @17 (id :Text) -> (result :Result);
+  renameBookmark @18 (id :Text, name :Text) -> (result :Result);
+  moveBookmark @19 (id :Text, before :Text) -> (result :Result);      # before "": to the end
+  setPlaceHidden @20 (path :Text, hidden :Bool) -> (result :Result);
 }
