@@ -25,7 +25,8 @@ public:
         // "name?dark" / "name?light": the variant is in the address, so that after a change of
         // the theme the icons are loaded again (with the new palette), not from the cache
         const QString name = id.section(QLatin1Char('?'), 0, 0);
-        QIcon icon = QIcon::fromTheme(name);
+        // An application's Icon= may be a file instead of a name of the theme
+        QIcon icon = name.startsWith(QLatin1Char('/')) ? QIcon(name) : QIcon::fromTheme(name);
         if (icon.isNull())
             icon = QIcon::fromTheme(QStringLiteral("unknown"));
         QPixmap pixmap = icon.pixmap(pixels, 1.0);

@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import org.kde.kirigami as Kirigami
 
 import LumenFrontend
 import Maia.Apps
@@ -122,15 +121,14 @@ ModalDialog {
                     onDoubleTapped: dialog.openChosen()
                 }
 
-                Kirigami.Icon {
+                FileIcon {
                     id: appIcon
 
                     anchors.left: parent.left
                     anchors.leftMargin: Theme.spacingS
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 28
-                    height: 28
-                    source: row.icon.length > 0 ? row.icon : "application-x-executable"
+                    size: 28
+                    iconName: row.icon.length > 0 ? row.icon : "application-x-executable"
                 }
 
                 Column {
