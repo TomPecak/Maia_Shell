@@ -385,8 +385,6 @@ Window {
               action: () => currentTab.showHidden = !currentTab.showHidden },
             { text: qsTr("Details pane"), checked: detailsPaneVisible, shortcut: "Alt+Shift+P",
               action: () => detailsPaneVisible = !detailsPaneVisible },
-            { text: qsTr("Show hidden places"), icon: "view-visible-symbolic", enabled: hasHiddenPlaces,
-              action: () => showHiddenPlaces() },
             separator,
             { text: qsTr("Dark mode"), checked: Theme.dark, shortcut: "Ctrl+Shift+D",
               action: () => Theme.setDark(!Theme.dark) }
@@ -488,21 +486,15 @@ Window {
                   action: () => Files.removeBookmark(bookmark.id, error => { if (error.length > 0) showToast(error) }) }
             ]
         }
-        if (Files.places.some(place => place.path === path && !place.hidden)) {
-            return [{ text: qsTr("Hide from Places"), icon: "pin-symbolic",
-                      action: () => Files.setPlaceHidden(path, true, error => { if (error.length > 0) showToast(error) }) }]
+        const place = Files.places.find(place => place.path === path)
+        if (place) {
+            const hidden = place.hidden
+            return [{ text: hidden ? qsTr("Show in Places") : qsTr("Hide from Places"),
+                      icon: hidden ? "view-visible-symbolic" : "view-hidden-symbolic",
+                      action: () => Files.setPlaceHidden(path, !hidden, error => { if (error.length > 0) showToast(error) }) }]
         }
         return [{ text: qsTr("Pin to Bookmarks"), icon: "pin-symbolic",
                   action: () => Files.addBookmark(path, "", "", error => { if (error.length > 0) showToast(error) }) }]
-    }
-
-    readonly property bool hasHiddenPlaces: Files.places.some(place => place.hidden)
-
-    function showHiddenPlaces() {
-        for (const place of Files.places) {
-            if (place.hidden)
-                Files.setPlaceHidden(place.path, false)
-        }
     }
 
     // Menu of a place (navigation pane, Quick access, drives); bookmark: its entry, or null

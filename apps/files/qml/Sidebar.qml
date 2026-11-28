@@ -7,7 +7,7 @@ import LumenFrontend
 import Maia.Files
 
 // Navigation pane: Home; Places (the standard folders: Desktop, Documents…, which the user can
-// hide); Bookmarks (the user's own folders, with their labels, in their order: KDE's places
+// hide; the menu of the section's title shows the hidden ones, dimmed, as Dolphin does); Bookmarks (the user's own folders, with their labels, in their order: KDE's places
 // file, the same as Dolphin's); This PC with the home folder, the file system and the drives
 // (expandable); the Recycle Bin. The current place is highlighted; the middle button opens a
 // place in a new tab, the right button shows its menu.
@@ -17,6 +17,10 @@ Item {
     required property var explorer
     readonly property var tab: explorer.currentTab
     property bool pcExpanded: true
+    // The hidden standard places shown too, dimmed (each one's menu: Show in Places)
+    property bool showHiddenPlaces: false
+    readonly property var places: Files.places.filter(place => place.path !== Files.homePath
+                                                       && (sidebar.showHiddenPlaces || !place.hidden))
 
     Flickable {
         id: flickable
@@ -38,15 +42,20 @@ Item {
 
             NavItem { path: "start"; label: qsTr("Home") }
 
-            SectionHeader { text: qsTr("Places") }
+            SectionHeader {
+                text: qsTr("Places")
+                menu: () => [{ text: qsTr("Show hidden places"), checked: sidebar.showHiddenPlaces,
+                               action: () => sidebar.showHiddenPlaces = !sidebar.showHiddenPlaces }]
+            }
 
             Repeater {
-                model: Explorer.quickAccess
+                model: sidebar.places
 
                 delegate: NavItem {
-                    required property string modelData
+                    required property var modelData
 
-                    path: modelData
+                    path: modelData.path
+                    dimmed: modelData.hidden
                 }
             }
 
@@ -134,6 +143,8 @@ Item {
         property var bookmark: null
         property string customIcon: ""
         readonly property bool pinned: bookmark !== null
+        // A hidden place, shown while "Show hidden places" is on
+        property bool dimmed: false
         property bool expandable: false
         property bool expanded: false
         readonly property bool current: sidebar.tab && !sidebar.tab.searching && sidebar.tab.path === path
@@ -143,6 +154,7 @@ Item {
         width: parent ? parent.width : 0
         height: visible ? 32 : 0
         hoverEnabled: true
+        opacity: dimmed ? 0.45 : 1
         leftInset: Theme.spacingXS
         rightInset: Theme.spacingXS
         Accessible.role: Accessible.Button
@@ -245,16 +257,38 @@ Item {
         }
     }
 
-    // The title of a group of places, Fluent's way: small, dimmed, above its items
-    component SectionHeader: LText {
-        x: Theme.spacingL
-        width: parent ? parent.width - 2 * Theme.spacingL : 0
+    // The title of a group of places, Fluent's way: small, dimmed, above its items; the right
+    // button shows the group's menu (menu: a function giving its items)
+    component SectionHeader: Item {
+        id: header
+
+        property alias text: label.text
+        property var menu: null
+
+        width: parent ? parent.width : 0
         height: 30
-        topPadding: Theme.spacingS
-        verticalAlignment: Text.AlignVCenter
-        font.pixelSize: Theme.fontCaption
-        font.weight: Font.DemiBold
-        color: Theme.textSecondary
+
+        LText {
+            id: label
+
+            x: Theme.spacingL
+            width: parent.width - 2 * Theme.spacingL
+            height: parent.height
+            topPadding: Theme.spacingS
+            verticalAlignment: Text.AlignVCenter
+            font.pixelSize: Theme.fontCaption
+            font.weight: Font.DemiBold
+            color: Theme.textSecondary
+        }
+
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            enabled: header.menu !== null
+            onTapped: eventPoint => {
+                const position = header.mapToItem(null, eventPoint.position.x, eventPoint.position.y)
+                sidebar.explorer.popupMenu(header.menu(), position.x, position.y)
+            }
+        }
     }
 
     component NavDivider: Item {
