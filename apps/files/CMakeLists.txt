@@ -64,4 +64,7 @@ target_compile_definitions(maia-files-app PRIVATE
 maia_target_qml_imports(maia-files-app Maia.Files Maia.Apps)
 
 install(TARGETS maia-files-app ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
-install(FILES org.maia.files.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+# The program by its full path: the prefix's bin/ is not in the session's PATH, and the entry is
+# started by the apps service, xdg-open and other launchers, not only by the shell
+configure_file(org.maia.files.desktop.in ${CMAKE_CURRENT_BINARY_DIR}/org.maia.files.desktop @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.maia.files.desktop DESTINATION ${KDE_INSTALL_APPDIR})

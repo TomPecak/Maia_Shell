@@ -288,6 +288,10 @@ impl app_service::Server for Service {
             Ok(starts) => self.starter.start(starts).await,
             Err(error) => Err(error),
         };
+        // In the session's log: the client may only show it for a moment, or not at all
+        if let Err(error) = &outcome {
+            eprintln!("maia-apps-service: not started {id}: {error}");
+        }
         write_result(results.get().init_result(), &outcome);
         Ok(())
     }
@@ -332,6 +336,9 @@ impl app_service::Server for Service {
         }
         if let Err(error) = self.starter.start(starts).await {
             errors.push(error);
+        }
+        for error in &errors {
+            eprintln!("maia-apps-service: not opened: {error}");
         }
         let outcome = if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) };
         write_result(results.get().init_result(), &outcome);

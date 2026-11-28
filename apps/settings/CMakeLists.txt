@@ -62,7 +62,10 @@ target_compile_definitions(maia-settings PRIVATE
 maia_target_qml_imports(maia-settings Maia.Network Maia.Power Maia.Notifications.Settings)
 
 install(TARGETS maia-settings ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
-install(FILES org.maia.settings.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+# The program by its full path: the prefix's bin/ is not in the session's PATH, and the entry is
+# started by the apps service, xdg-open and other launchers, not only by the shell
+configure_file(org.maia.settings.desktop.in ${CMAKE_CURRENT_BINARY_DIR}/org.maia.settings.desktop @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.maia.settings.desktop DESTINATION ${KDE_INSTALL_APPDIR})
 
 add_subdirectory(pages/network)
 add_subdirectory(pages/power)
