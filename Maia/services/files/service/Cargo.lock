@@ -376,13 +376,20 @@ dependencies = [
  "dirs",
  "filetime",
  "futures",
- "glob",
+ "maia-mime",
  "notify",
- "roxmltree",
  "rustix",
  "tokio",
  "tokio-util",
  "trash",
+]
+
+[[package]]
+name = "maia-mime"
+version = "0.1.0"
+dependencies = [
+ "glob",
+ "roxmltree",
 ]
 
 [[package]]

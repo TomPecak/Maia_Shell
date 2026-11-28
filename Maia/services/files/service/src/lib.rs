@@ -22,7 +22,9 @@ pub mod files_capnp {
 }
 
 pub mod entry;
-pub mod mime;
+// The type database, shared with the apps service
+pub use maia_mime as mime;
+pub use maia_mime::{data_dirs, languages};
 pub mod ops;
 pub mod rpc;
 pub mod subscription;
@@ -41,47 +43,4 @@ impl Context {
     pub fn load() -> Context {
         Context { special: entry::SpecialFolders::new(), mime: mime::MimeDb::load(&data_dirs(), languages()) }
     }
-}
-
-/// The data directories, as the session sets them
-pub fn data_dirs() -> Vec<std::path::PathBuf> {
-    use std::path::PathBuf;
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    let home = std::env::var_os("XDG_DATA_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
-    dirs.extend(home);
-    let system = std::env::var("XDG_DATA_DIRS").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    for dir in system.split(':').filter(|d| !d.is_empty()).map(PathBuf::from) {
-        if !dirs.contains(&dir) {
-            dirs.push(dir);
-        }
-    }
-    dirs
-}
-
-/// The session's languages, the preferred first ("pl_PL.UTF-8" gives "pl_PL" and "pl")
-pub fn languages() -> Vec<String> {
-    let get = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
-    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| get(v)).unwrap_or_default();
-    let mut values: Vec<String> = Vec::new();
-    if !matches!(locale.as_str(), "" | "C" | "POSIX") {
-        values.extend(get("LANGUAGE").unwrap_or_default().split(':').map(str::to_string));
-    }
-    values.push(locale);
-    let mut list: Vec<String> = Vec::new();
-    for value in &values {
-        let locale = value.split(['.', '@']).next().unwrap_or("");
-        if locale.is_empty() || locale == "C" || locale == "POSIX" {
-            continue;
-        }
-        let language = locale.split('_').next().unwrap_or(locale);
-        for candidate in [locale, language] {
-            if !list.iter().any(|l| l == candidate) {
-                list.push(candidate.to_string());
-            }
-        }
-    }
-    list
 }

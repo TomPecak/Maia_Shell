@@ -26,9 +26,8 @@ dirs = "7.0.0"
 notify = "8.2.0"
 # The freedesktop.org trash
 trash = "5.2.9"
-# shared-mime-info: the types' names and the globs
-roxmltree = "0.21"
-glob = "0.3"
+# shared-mime-info (Maia/services/shared/mime, also the apps service's)
+maia-mime = { path = "../../shared/mime" }
 # access() and statvfs() without unsafe code
 rustix = { version = "1.1", features = ["fs"] }
 # A copy keeps the time of the original

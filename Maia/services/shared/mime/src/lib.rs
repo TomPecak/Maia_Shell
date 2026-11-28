@@ -1,7 +1,8 @@
-//! Types of files from the system's shared-mime-info database (freedesktop.org), as KDE and GNOME
-//! read it: the type of a name (globs2), the system's name of a type in the session's language
+//! maia-mime: types of files from the system's shared-mime-info database (freedesktop.org), as KDE
+//! and GNOME read it, for Maia's services (files: the type of every entry; apps: what opens it).
+//! The type of a name (globs2), the system's name of a type in the session's language
 //! (`<media>/<subtype>.xml`), its icon and the generic icon to fall back on (icons,
-//! generic-icons), aliases.
+//! generic-icons), aliases, and the types a type is a kind of (subclasses: a C source is text).
 //!
 //! Read once at start from every `mime` directory of the data directories (the first one winning
 //! for a pattern), on a blocking thread: a few thousand short lines. The names of types are read
@@ -9,6 +10,8 @@
 //!
 //! The content of a file is looked at only when its name says nothing: empty, an executable, or
 //! text (valid UTF-8 without NUL bytes in its first bytes); a real magic database is for later.
+
+#![forbid(unsafe_code)]
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -36,6 +39,8 @@ pub struct MimeDb {
     aliases: HashMap<String, String>,
     icons: HashMap<String, String>,
     generic_icons: HashMap<String, String>,
+    /// The types a type is a kind of (subclasses: "text/x-csrc" → "text/plain")
+    parents: HashMap<String, Vec<String>>,
     /// The mime directories, for the names of types
     dirs: Vec<PathBuf>,
     languages: Vec<String>,
@@ -65,6 +70,14 @@ impl MimeDb {
             db.dirs.insert(0, dir.clone());
             if let Ok(text) = std::fs::read_to_string(dir.join("globs2")) {
                 db.read_globs(&text);
+            }
+            if let Ok(text) = std::fs::read_to_string(dir.join("subclasses")) {
+                for (child, parent) in text.lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once(' ')) {
+                    let parents = db.parents.entry(child.trim().to_string()).or_default();
+                    if !parents.iter().any(|p| p == parent.trim()) {
+                        parents.push(parent.trim().to_string());
+                    }
+                }
             }
             for (file, map) in [("aliases", 0), ("icons", 1), ("generic-icons", 2)] {
                 let Ok(text) = std::fs::read_to_string(dir.join(file)) else { continue };
@@ -116,8 +129,37 @@ impl MimeDb {
         }
     }
 
-    fn canonical(&self, mime: &str) -> String {
+    /// The type an alias stands for ("application/x-pdf" → "application/pdf")
+    pub fn canonical(&self, mime: &str) -> String {
         self.aliases.get(mime).cloned().unwrap_or_else(|| mime.to_string())
+    }
+
+    /// The type and the ones it is a kind of, the nearest first: the database's subclasses, then
+    /// what the specification implies (every text is text/plain, every file that is not a folder
+    /// application/octet-stream). "text/x-csrc" → text/x-csrc, text/plain, application/octet-stream.
+    pub fn ancestors(&self, mime: &str) -> Vec<String> {
+        let mut list = vec![self.canonical(mime)];
+        let mut next = 0;
+        while next < list.len() {
+            let current = list[next].clone();
+            next += 1;
+            let mut parents: Vec<String> = self.parents.get(&current).cloned().unwrap_or_default();
+            if parents.is_empty() && current.starts_with("text/") && current != "text/plain" {
+                parents.push("text/plain".into());
+            }
+            for parent in parents {
+                let parent = self.canonical(&parent);
+                if !list.contains(&parent) {
+                    list.push(parent);
+                }
+            }
+        }
+        let fallback = "application/octet-stream".to_string();
+        let is_stream = list[0].starts_with("inode/") || list[0].starts_with("x-scheme-handler/");
+        if !is_stream && !list.contains(&fallback) {
+            list.push(fallback);
+        }
+        list
     }
 
     /// The type a name says, None when it says nothing. The rules of the specification: a
@@ -250,6 +292,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(mime.join("aliases"), "application/x-old application/x-new\n").unwrap();
+        std::fs::write(mime.join("subclasses"), "text/x-csrc text/x-c\ntext/x-c text/plain\napplication/x-new application/zip\n").unwrap();
         std::fs::write(mime.join("icons"), "application/pdf:application-pdf\n").unwrap();
         std::fs::write(mime.join("generic-icons"), "application/pdf:x-office-document\n").unwrap();
         std::fs::write(
@@ -311,6 +354,18 @@ mod tests {
     }
 
     #[test]
+    fn the_kinds_of_a_type() {
+        let (db, root) = db();
+        assert_eq!(db.ancestors("text/x-csrc"), ["text/x-csrc", "text/x-c", "text/plain", "application/octet-stream"]);
+        // Implied: any text is text/plain
+        assert_eq!(db.ancestors("text/markdown"), ["text/markdown", "text/plain", "application/octet-stream"]);
+        // An alias is its type
+        assert_eq!(db.ancestors("application/x-old"), ["application/x-new", "application/zip", "application/octet-stream"]);
+        assert_eq!(db.ancestors("inode/directory"), ["inode/directory"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn the_systems_database_is_read() {
         let db = MimeDb::load(&[PathBuf::from("/usr/share")], vec!["en".into()]);
         if db.dirs.is_empty() {
@@ -320,4 +375,46 @@ mod tests {
         assert_eq!(db.type_of_name("a.tar.gz").as_deref(), Some("application/x-compressed-tar"));
         assert!(!db.name("application/pdf").contains('/'));
     }
+}
+
+/// The data directories, as the session sets them ($XDG_DATA_HOME first)
+pub fn data_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let home = std::env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
+    dirs.extend(home);
+    let system = std::env::var("XDG_DATA_DIRS").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    for dir in system.split(':').filter(|d| !d.is_empty()).map(PathBuf::from) {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
+/// The session's languages, the preferred first ("pl_PL.UTF-8" gives "pl_PL" and "pl")
+pub fn languages() -> Vec<String> {
+    let get = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|v| get(v)).unwrap_or_default();
+    let mut values: Vec<String> = Vec::new();
+    if !matches!(locale.as_str(), "" | "C" | "POSIX") {
+        values.extend(get("LANGUAGE").unwrap_or_default().split(':').map(str::to_string));
+    }
+    values.push(locale);
+    let mut list: Vec<String> = Vec::new();
+    for value in &values {
+        let locale = value.split(['.', '@']).next().unwrap_or("");
+        if locale.is_empty() || locale == "C" || locale == "POSIX" {
+            continue;
+        }
+        let language = locale.split('_').next().unwrap_or(locale);
+        for candidate in [locale, language] {
+            if !list.iter().any(|l| l == candidate) {
+                list.push(candidate.to_string());
+            }
+        }
+    }
+    list
 }
