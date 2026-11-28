@@ -48,6 +48,8 @@ public:
     Q_INVOKABLE void open(const QStringList &uris, QWindow *window = nullptr, const QJSValue &callback = {});
     // With this application (no uris: just the application)
     Q_INVOKABLE void launch(const QString &appId, const QStringList &uris = {}, QWindow *window = nullptr, const QJSValue &callback = {});
+    // A terminal in this folder; callback(error)
+    Q_INVOKABLE void openTerminal(const QString &folder, QWindow *window = nullptr, const QJSValue &callback = {});
 
 Q_SIGNALS:
     void connectedChanged();

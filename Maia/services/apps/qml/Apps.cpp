@@ -99,6 +99,23 @@ void Apps::launch(const QString &appId, const QStringList &uris, QWindow *window
     });
 }
 
+void Apps::openTerminal(const QString &folder, QWindow *window, const QJSValue &callback)
+{
+    auto done = reply(callback);
+    const QString terminal = AppsConnection::instance()->terminalApp();
+    if (terminal.isEmpty()) {
+        done(QStringLiteral("No terminal is installed"));
+        return;
+    }
+    QPointer<Apps> self(this);
+    QString appName = terminal;
+    appName.chop(8);
+    withToken(window, appName, [self, terminal, folder, done](const QString &token) {
+        if (self)
+            AppsConnection::instance()->launch(terminal, {}, token, self, done, folder);
+    });
+}
+
 void Apps::withToken(QWindow *window, const QString &appId, std::function<void(const QString &)> send)
 {
     if (!window || QGuiApplication::platformName() != QLatin1String("wayland")) {

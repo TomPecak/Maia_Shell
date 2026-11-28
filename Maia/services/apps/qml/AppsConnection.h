@@ -59,7 +59,10 @@ public:
     using Done = std::function<void(const QString &error)>;
     void appsFor(const QString &mimeType, QObject *context, std::function<void(const QString &defaultApp, const QList<AppData> &apps)> done);
     void setDefault(const QString &mimeType, const QString &app, QObject *context, Done done);
-    void launch(const QString &app, const QStringList &uris, const QString &activationToken, QObject *context, Done done);
+    void launch(const QString &app, const QStringList &uris, const QString &activationToken, QObject *context, Done done,
+                const QString &workingDirectory = {});
+    // The terminal to open in a folder: Konsole, GNOME's, else the first terminal emulator; ""
+    QString terminalApp() const;
     void open(const QStringList &uris, const QString &activationToken, QObject *context, Done done);
 
 Q_SIGNALS:

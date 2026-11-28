@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Name[pl]=Pliki
+GenericName=File Manager
+GenericName[pl]=Menedżer plików
+Comment=Browse and manage your files
+Comment[pl]=Przeglądaj pliki i zarządzaj nimi
+Exec=maia-files %U
+Icon=system-file-manager
+MimeType=inode/directory;
+Categories=Qt;System;FileTools;FileManager;
+Keywords=files;folders;explorer;browse;file manager;
+Keywords[pl]=pliki;foldery;eksplorator;menedżer plików;
+StartupNotify=true

@@ -205,13 +205,28 @@ void AppsConnection::setDefault(const QString &mimeType, const QString &app, QOb
     });
 }
 
-void AppsConnection::launch(const QString &app, const QStringList &uris, const QString &activationToken, QObject *context, Done done)
+QString AppsConnection::terminalApp() const
 {
-    request(context, std::move(done), [this, app, uris, activationToken] {
+    for (const char *preferred : {"org.kde.konsole.desktop", "org.gnome.Ptyxis.desktop", "org.gnome.Console.desktop", "org.gnome.Terminal.desktop"}) {
+        if (find(QLatin1String(preferred)))
+            return QLatin1String(preferred);
+    }
+    for (const AppData &app : m_apps) {
+        if (app.categories.contains(QLatin1String("TerminalEmulator")))
+            return app.id;
+    }
+    return {};
+}
+
+void AppsConnection::launch(const QString &app, const QStringList &uris, const QString &activationToken, QObject *context, Done done,
+                            const QString &workingDirectory)
+{
+    request(context, std::move(done), [this, app, uris, activationToken, workingDirectory] {
         auto request = m_service->launchRequest();
         request.setApp(app.toUtf8().constData());
         setTexts(request.initUris(uris.size()), uris);
         request.setActivationToken(activationToken.toUtf8().constData());
+        request.setWorkingDirectory(workingDirectory.toUtf8().constData());
         return request.send().then([](auto response) { return errorOf(response.getResult()); });
     });
 }

@@ -60,8 +60,9 @@ interface AppService {
   # The default for a type, in the user's mimeapps.list; "" removes the user's choice
   setDefault @2 (mimeType :Text, app :Text) -> (result :Result);
 
-  # Starts an application with these files or URLs (none: just the application)
-  launch @3 (app :Text, uris :List(Text), activationToken :Text) -> (result :Result);
+  # Starts an application with these files or URLs (none: just the application); in
+  # workingDirectory when it is not "" (a terminal in a folder)
+  launch @3 (app :Text, uris :List(Text), activationToken :Text, workingDirectory :Text) -> (result :Result);
 
   # Opens each file or URL with the default of its type (the files' types are read here)
   open @4 (uris :List(Text), activationToken :Text) -> (result :Result);

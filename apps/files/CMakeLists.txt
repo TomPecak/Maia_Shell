@@ -1,0 +1,65 @@
+# Maia Files (maia-files): the file manager of Maia.
+#
+# A program of its own, not a window of the shell: a big folder or a crash never holds up the
+# shell, other programs open it (xdg-open of a folder, the desktop entry's inode/directory), and
+# it is a window on the taskbar like any other. One process per session (src/SingleInstance):
+# a second start opens a window in the running one.
+#
+# The desktop face is Lumen's File Explorer (qml/, QML module Maia.FilesApp compiled into the
+# program), drawn with the Lumen frontend's theme and components (import LumenFrontend), on the
+# data of Maia.Files (the files service) and Maia.Apps (the apps service). See README.md.
+
+cmake_minimum_required(VERSION 3.21)
+project(MaiaFiles VERSION ${MAIA_VERSION} LANGUAGES CXX)
+
+include(MaiaQmlModule)
+
+find_package(Qt6 ${REQUIRED_QT_VERSION} REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Network)
+find_package(KF6 ${REQUIRED_KF_VERSION} REQUIRED COMPONENTS WindowSystem)
+
+qt_standard_project_setup(REQUIRES ${REQUIRED_QT_VERSION})
+
+qt_add_executable(maia-files src/main.cpp)
+
+qt_add_qml_module(maia-files
+    URI Maia.FilesApp
+    VERSION 1.0
+    QML_FILES
+        qml/Main.qml
+        qml/FileExplorerWindow.qml
+        qml/ExplorerTab.qml
+        qml/TabStrip.qml
+        qml/NavigationBar.qml
+        qml/CommandBar.qml
+        qml/Sidebar.qml
+        qml/FileView.qml
+        qml/DetailsPane.qml
+        qml/StatusBar.qml
+        qml/ExplorerButton.qml
+        qml/ExplorerToolTip.qml
+        qml/LScrollBar.qml
+        qml/WheelScroller.qml
+        qml/ModalDialog.qml
+        qml/DialogButton.qml
+        qml/ConfirmDialog.qml
+        qml/ConflictDialog.qml
+        qml/OpenWithDialog.qml
+    SOURCES
+        src/Explorer.h src/Explorer.cpp
+        src/SingleInstance.h src/SingleInstance.cpp
+)
+
+target_include_directories(maia-files PRIVATE src)
+# Maia::FrontendModules: the frontend module symlink, the same rule as the shell. Maia::Files: the
+# Files singleton that Explorer reads its places and drives from
+target_link_libraries(maia-files PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Network
+    KF6::WindowSystem Maia::FrontendModules Maia::Paths Maia::Files)
+maia_target_qml_import_dir(maia-files)
+target_compile_definitions(maia-files PRIVATE
+    MAIA_VERSION_STRING="${MAIA_VERSION}"
+    MAIA_FRONTENDS_DIR="${CMAKE_INSTALL_PREFIX}/frontends"
+)
+maia_target_qml_imports(maia-files Maia.Files Maia.Apps)
+
+install(TARGETS maia-files ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+install(FILES org.maia.files.desktop DESTINATION ${KDE_INSTALL_APPDIR})

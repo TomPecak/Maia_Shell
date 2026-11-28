@@ -271,10 +271,19 @@ impl app_service::Server for Service {
     async fn launch(self: Rc<Self>, params: app_service::LaunchParams, mut results: app_service::LaunchResults) -> Result<(), capnp::Error> {
         let params = params.get()?;
         let (id, uris, token) = (text(params.get_app())?, texts(params.get_uris())?, text(params.get_activation_token())?);
+        let directory = text(params.get_working_directory())?;
         let prepared = match self.hub.index().get(&id) {
             Some(app) => launch::prepare(app, &uris, &token),
             None => Err(format!("“{id}” is not installed")),
         };
+        let prepared = prepared.map(|mut starts| {
+            if !directory.is_empty() {
+                for start in &mut starts {
+                    start.working_directory = directory.clone();
+                }
+            }
+            starts
+        });
         let outcome = match prepared {
             Ok(starts) => self.starter.start(starts).await,
             Err(error) => Err(error),
