@@ -846,7 +846,7 @@ Window {
 
             readonly property bool openUp: menuLayer.menuY + height > menuLayer.height - 8
 
-            implicitWidth: 248
+            implicitWidth: 280
             openUpwards: openUp
             x: Math.max(8, Math.min(menuLayer.menuX, menuLayer.width - width - 8))
             y: openUp ? Math.max(8, menuLayer.menuY - height) : menuLayer.menuY

@@ -25,7 +25,9 @@ Item {
 
     visible: opacity > 0
     opacity: open ? 1 : 0
-    enabled: open
+    // While it fades out it still takes the mouse: the click that closed it must not reach the
+    // rows below (the answer's click selected the file under the button)
+    enabled: visible
 
     Behavior on opacity { NumberAnimation { duration: Theme.durationFast; easing.type: Theme.easingStandard } }
 
