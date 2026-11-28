@@ -18,7 +18,7 @@ QString SingleInstance::socketPath()
     QString display = qEnvironmentVariable("WAYLAND_DISPLAY", qEnvironmentVariable("DISPLAY", QStringLiteral("default")));
     display.replace(QLatin1Char('/'), QLatin1Char('_'));
     QDir().mkpath(runtime + QStringLiteral("/maia"));
-    return runtime + QStringLiteral("/maia/files-") + display + QStringLiteral(".sock");
+    return runtime + QStringLiteral("/maia/files-window-") + display + QStringLiteral(".sock");
 }
 
 bool SingleInstance::claim(const QString &folder, const QString &activationToken)

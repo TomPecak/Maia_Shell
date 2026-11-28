@@ -1,7 +1,8 @@
 #pragma once
 
 // One Maia Files process per session: a second start hands its folder to the running one (over a
-// local socket, $XDG_RUNTIME_DIR/maia/files-$WAYLAND_DISPLAY.sock) and exits; the running one
+// local socket, $XDG_RUNTIME_DIR/maia/files-window-$WAYLAND_DISPLAY.sock, not the files service's
+// files-$WAYLAND_DISPLAY.sock) and exits; the running one
 // opens a window for it, brought to the front with the activation token of the second start.
 
 #include <QObject>
