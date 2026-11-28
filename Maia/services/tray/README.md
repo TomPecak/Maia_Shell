@@ -80,6 +80,10 @@ X11 icons ──XEmbed──► xembedsniproxy (KDE) ──► an item like any 
   with their tool tips; "^" opens the passive ones; menus above the icon in Lumen's look, submenus
   to the side.
 
+Menus of both shells take the keyboard: Up and Down (Home, End) skip separators and disabled
+rows, Return, Enter or Space picks a row or opens its submenu, Right opens a submenu, Left goes
+back, Escape closes (`MenuKeys.js`).
+
 ## Trying it
 
 In the Maia session (or a nested one, `run_maia_nested_wayland.sh`, with its own D-Bus bus):

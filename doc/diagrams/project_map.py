@@ -540,19 +540,19 @@ def start_tree():
                        "Forked twice by Wayfire: the session service adopts it as subreaper."]),
         ])
     units = Node(
-        "systemctl --user start <unit>", "tool", "tool", order=4,
-        paths=["plasma-kwallet-pam, plasma-polkit-agent, plasma-powerdevil, plasma-kaccess"],
+        "systemctl --user start <unit>", "tool", "tool", order=5,
+        paths=["plasma-kwallet-pam, plasma-polkit-agent, plasma-powerdevil, plasma-kaccess, plasma-xembedsniproxy"],
         desc=["Asks systemd --user to start KDE's units (their autostart program when a unit is missing); "
               "stopped again at the end of the session. Skipped with MAIA_SESSION_TEST=1."],
         children=[
-            Node("plasma-kwallet-pam, -polkit-agent, -powerdevil, -kaccess", "system", "systemd user units",
+            Node("plasma-kwallet-pam, -polkit-agent, -powerdevil, -kaccess, -xembedsniproxy", "system", "systemd user units",
                  link="systemd", paths=["children of systemd --user, not of the session"],
                  desc=["KWallet unlocked with the login password; the administrator's password dialogs; "
-                       "power, brightness, battery; accessibility."],
+                       "power, brightness, battery; accessibility; old X11 tray icons as items of the tray."],
                  files=[("reads", "<prefix>/etc/xdg/kwalletrc, kded6rc (last in XDG_CONFIG_DIRS)")]),
         ])
     shell = Node(
-        "appMaiaServer -platform wayland", "maia", "Maia server · the shell", order=9, name="t_shell",
+        "appMaiaServer -platform wayland", "maia", "Maia server · the shell", order=10, name="t_shell",
         paths=["<prefix>/bin/appMaiaServer   ← Maia/MaiaServerApp/, Maia/BackendLib/"],
         desc=["Server mode: its D-Bus services (org.maia.FrontendManager, …), then the QML engine with the active "
               "frontend. Started again after a crash (the open windows stay); 5 crashes in 2 minutes end the session."],
@@ -588,25 +588,32 @@ def start_tree():
                  files=[("reads", "$XDG_DATA_DIRS/applications/*.desktop"),
                         ("writes", "~/.config/maia/<v>/maia-notifications-service.json"),
                         ("writes", "$XDG_RUNTIME_DIR/maia/notifications/ (images)")]),
-            Node("kglobalacceld", "system", "Wayfire only", order=3,
+            Node("maia-tray-service", "maia", "Maia service", order=3,
+                 paths=["<prefix>/libexec/maia-tray-service   ← Maia/services/tray/service/"],
+                 desc=["The system tray: the StatusNotifierWatcher (KDE's and freedesktop.org's names) and its "
+                       "only host; the items and their menus for the shells over Cap'n Proto. Early, so that "
+                       "programs find a host when they start."],
+                 files=[("reads", "$XDG_DATA_DIRS/applications/*.desktop"),
+                        ("writes", "$XDG_RUNTIME_DIR/maia/tray-$WAYLAND_DISPLAY/ (icons)")]),
+            Node("kglobalacceld", "system", "Wayfire only", order=4,
                  paths=["/usr/lib/x86_64-linux-gnu/libexec/kglobalacceld"],
                  desc=["KDE's global shortcuts for the programs that register them (powerdevil waits for it); "
                        "under KWin it is built into KWin. Without XDG_SESSION_TYPE and DISPLAY."]),
             units,
-            Node("maia-windows-service", "maia", "Maia service", order=5,
+            Node("maia-windows-service", "maia", "Maia service", order=6,
                  paths=["<prefix>/libexec/maia-windows-service   ← Maia/services/windows/service/"],
                  desc=["The window list for the dock and the taskbar (org_kde_plasma_window_management); starts "
                        "applications in their own process groups."],
                  files=[("reads", "$XDG_DATA_DIRS/applications/*.desktop")]),
-            Node("maia-network-service", "maia", "Maia service", order=6,
+            Node("maia-network-service", "maia", "Maia service", order=7,
                  paths=["<prefix>/libexec/maia-network-service   ← Maia/services/network/service/"],
                  desc=["Wi-Fi through NetworkManager (system D-Bus); the session's secret agent."]),
-            Node("maia-power-service", "maia", "Maia service", order=7,
+            Node("maia-power-service", "maia", "Maia service", order=8,
                  paths=["<prefix>/libexec/maia-power-service   ← Maia/services/power/service/"],
                  desc=["Batteries, brightness, power profiles: UPower, the backlight through logind, "
                        "power-profiles-daemon."],
                  files=[("reads", "/sys/class/backlight/*/brightness, max_brightness")]),
-            Node("maia-appearance-service", "maia", "Maia service · KWin only", order=8,
+            Node("maia-appearance-service", "maia", "Maia service · KWin only", order=9,
                  paths=["<prefix>/libexec/maia-appearance-service   ← Maia/services/appearance/service/"],
                  desc=["Window decorations: kwinrc and KWin's D-Bus; the choice of every frontend."],
                  files=[("writes", "~/.config/kwinrc (kwriteconfig6)"), ("writes", "~/.config/maia/<v>/maia-appearance-service.json")]),
@@ -1174,6 +1181,62 @@ def rows():
             "NotificationPopupsModel.popupShown → Sounds.play"], name="e_notifications"),
         right=[],
     )
+    tray = dict(
+        kernel=[],
+        linux=[
+            Process("Programs with tray icons", "any program of the session · session D-Bus", PROCESS_CHILD,
+                    name="tray_apps", children=[
+                        Card("StatusNotifierItem", "system", [
+                            "Qt and KDE (KStatusNotifierItem, QSystemTrayIcon), GTK through libayatana-appindicator,",
+                            "Electron and Chromium; KDE's or freedesktop.org's names; a menu over com.canonical.dbusmenu"]),
+                        Card("xembedsniproxy (KDE)", "system", [
+                            "old X11 icons (XEmbed: Wine, Java, GTK 2) as items like any other"]),
+                    ]),
+        ],
+        service=[
+            Process("maia-tray-service", "Maia service · Rust", PROCESS_MAIA,
+                    path="Maia/services/tray/service/ → <prefix>/libexec/", name="traysvc", children=[
+                        Card("watcher.rs, protocol.rs: the watcher and the host", "rust", [
+                            "org.kde.StatusNotifierWatcher and org.freedesktop.StatusNotifierWatcher: one list",
+                            "IsStatusNotifierHostRegistered; a host of another watcher until its name is free"]),
+                        Card("sni.rs, menu.rs, hub.rs: one task per item, one list for every shell", "rust", [
+                            "an item read after its signals, at most every 100 ms, with a time limit",
+                            "menus only while a shell has one open; batches at most one a frame"]),
+                        Card("image.rs, desktop.rs, markup.rs", "rust", [
+                            "pixels as small PNGs named by their content; one grey on transparency is a mask",
+                            "the application of an item from its desktop entry; tool tips as plain text"]),
+                        Contract("org.kde.StatusNotifierWatcher (and freedesktop.org's)", "dbus",
+                                 "Maia/services/tray/service/src/watcher.rs", [
+                            ("/StatusNotifierWatcher", "served", [
+                                ("RegisterStatusNotifierItem(service)", "a bus name or an object path"),
+                                ("RegisteredStatusNotifierItems, IsStatusNotifierHostRegistered", ""),
+                                ("StatusNotifierItemRegistered, …Unregistered", "signals")]),
+                            ("an item, /StatusNotifierItem", "called", [
+                                ("GetAll; New… signals", "read again after each"),
+                                ("Activate, SecondaryActivate, Scroll, ContextMenu", "the shell's clicks"),
+                                ("ProvideXdgActivationToken", "first, to raise a window")])]),
+                        Contract("tray.capnp", "capnp", "Maia/services/tray/contract/tray.capnp", [
+                            ("TrayHost", "shells", [("watch(listener)", "the items, then every change"),
+                                                    ("activate, secondaryActivate (token), scroll", ""),
+                                                    ("openMenu(id, listener)", "→ Menu: aboutToShow, activate")])]),
+                        Socket("$XDG_RUNTIME_DIR/maia/tray-$WAYLAND_DISPLAY.sock", name="tray_sock"),
+                    ]),
+            File("Tray icons as images", ["$XDG_RUNTIME_DIR/maia/tray-$WAYLAND_DISPLAY/"],
+                 ["icons and menu icons given as pixels; tmpfs, emptied at the start"], name="tray_images"),
+        ],
+        module=[
+            Process("Maia.Tray", "QML module · C++ · for shells", "#047857", library=True,
+                    path="Maia/services/tray/qml/ → …/qml6/Maia/Tray/", name="m_tray", children=[
+                        Card("Tray (singleton), TrayItemsModel, TrayMenu", "qml", [
+                            "clicks with an activation token; the items by category and age, attention first",
+                            "an item's menu while open, each level a model updated by entry id"]),
+                    ]),
+        ],
+        engine=Card("The tray in the shell", "qmlfile", [
+            "Maia: a plate by the clock (4 places, \"+N\"), its panel, Maia's menus (LayerTop, tray/)",
+            "Lumen: icons in the taskbar, \"^\" for the passive ones, menus above them"], name="e_tray"),
+        right=[],
+    )
     server = dict(
         kernel=[],
         linux=[
@@ -1252,7 +1315,7 @@ def rows():
             "import <URI>Frontend: its theme and components"], name="e_main"),
                 Card("The parts of every frontend's shell", "qmlfile", [
                     "Lumen: windows/ (taskbar, start menu, quick settings, calendar, widgets), desktop/, services/, state/",
-                    "Maia: dock/, controlcenter/, library/ (App Library), menu/, session/, status/, notifications/, jobs/",
+                    "Maia: dock/, controlcenter/, library/ (App Library), menu/, session/, status/, notifications/, jobs/, tray/",
                     "Ubuntu 24.04: toppanel/, dock/, launcher/, controlboard/, desktop/",
                     "XPLuna: taskbar/, startmenu/, desktop/, volume/, session/",
                     "Experimental: test windows"], path="Maia/frontends/<name>/shell/")],
@@ -1304,7 +1367,7 @@ def rows():
                     ]),
         ],
     )
-    return [windows, appearance, network, power, session, notifications, server, rest]
+    return [windows, appearance, network, power, session, notifications, tray, server, rest]
 
 
 ENGINE_HEAD = 76
@@ -1466,6 +1529,13 @@ def connections(s, r, road_y, road_h, row_tops):
         a, b = r[sock], r[mod]
         y = b.y + 30
         s.arrow([(b.x, y), (lane, y), (lane, a.mid_y()), (a.right, a.mid_y())], "capnp", both=True, width=2.6)
+    # The tray service: the programs with icons (session bus), its images
+    tsvc, apps = r["traysvc"], r["tray_apps"]
+    y = apps.mid_y()
+    s.arrow([(tsvc.x, y), (apps.right, y)], "dbus", both=True,
+            label="register, properties,\nclicks, menus", label_at=(apps.right + 12, y - 22))
+    ti = r["tray_images"]
+    s.arrow([(ti.x + 40, tsvc.bottom), (ti.x + 40, ti.y)], "file", label="writes", label_at=(ti.x + 48, ti.y - 8))
     # The server core: PipeWire, its files, the logger
     core = r["core"]
     ctx, pw = r["core_context"], r["pipewire"]
@@ -1482,7 +1552,7 @@ def connections(s, r, road_y, road_h, row_tops):
     # Cap'n Proto: each QML module is a client of its service
     lane = 1742
     for sock, mod in [("windows_sock", "m_windows"), ("appearance_sock", "m_appearance"), ("network_sock", "m_network"),
-                      ("session_sock", "m_session"), ("power_sock", "m_power")]:
+                      ("session_sock", "m_session"), ("power_sock", "m_power"), ("tray_sock", "m_tray")]:
         a, b = r[sock], r[mod]
         y = b.y + 60
         s.arrow([(b.x, y), (lane, y), (lane, a.mid_y()), (a.right, a.mid_y())], "capnp", both=True, width=2.6)
@@ -1495,6 +1565,7 @@ def connections(s, r, road_y, road_h, row_tops):
     # QML imports: the modules are loaded into the shell
     for mod, card in [("m_windows", "e_dock"), ("m_appearance", "e_look"), ("m_network", "e_wifi"),
                       ("m_power", "e_power"), ("m_session", "e_session"), ("m_center", "e_notifications"),
+                      ("m_tray", "e_tray"),
                       ("m_backend", "e_main")]:
         a, b = r[mod], r[card]
         y = b.mid_y()
@@ -1552,9 +1623,9 @@ def where(s, y):
             ("bin/run_maia_nested_wayland.sh", "Maia in a nested KWin window (development)"),
             ("bin/maia_<v>-kwin.desktop, -wayfire.desktop", "copied to /usr/share/wayland-sessions"),
             ("libexec/maia-session-service", "the main process of a session"),
-            ("libexec/maia-*-service", "the services: notifications, windows, network, power, appearance"),
+            ("libexec/maia-*-service", "the services: notifications, tray, windows, network, power, appearance"),
             ("lib/x86_64-linux-gnu/qml6/Maia/", "the QML modules: Windows, Network, Appearance, Session, Power,"),
-            ("", "Notifications (.Center, .Settings), Sounds, CrossProcessState"),
+            ("", "Notifications (.Center, .Settings), Tray, Sounds, CrossProcessState"),
             ("frontends/<name>/", "the frontends, as in the repository"),
             ("share/maia-settings/pages/", "the pages of Maia Settings"),
             ("share/aurorae/themes/", "decorations shipped with Maia (Se7enAero, XBoomer)"),
@@ -1577,6 +1648,7 @@ def where(s, y):
             ("~/maia_<v>_kwin_session.log", "the session: every process, line by line (or _wayfire_)"),
             ("$XDG_RUNTIME_DIR/maia/*.sock", "the sockets of the services (per display / session)"),
             ("$XDG_RUNTIME_DIR/maia/notifications/", "the images of notifications (tmpfs)"),
+            ("$XDG_RUNTIME_DIR/maia/tray-<display>/", "the icons of the tray given as pixels (tmpfs)"),
             ("$XDG_RUNTIME_DIR/maia/qml-modules-<pid>/", "the frontends' module symlinks"),
             ("$XDG_RUNTIME_DIR/maia-nested-wayland.env", "connection data of a nested session"),
         ]),
