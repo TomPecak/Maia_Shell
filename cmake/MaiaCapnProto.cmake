@@ -5,7 +5,8 @@
 #       SCHEMAS <file.capnp>...
 #   )
 #       Generates the C++ code of the schemas in the build tree and adds it to <target>: the
-#       sources, the include directory of the generated headers and the link to Maia::CapnProto.
+#       sources, the include directory of the generated headers and the link to Maia::CapnProto
+#       (a shared library keeps that copy to itself, see below).
 #
 #   maia_capnp_cargo_environment(<env variable> <depends variable>)
 #       For Rust crates whose build.rs compiles schemas: sets <env variable> to the environment
@@ -69,6 +70,16 @@ function(maia_capnp_generate_cpp target)
     set_source_files_properties(${generated} TARGET_DIRECTORY ${target} PROPERTIES COMPILE_OPTIONS "-w")
     target_include_directories(${target} PRIVATE "${output_dir}")
     target_link_libraries(${target} PRIVATE Maia::CapnProto)
+    # Every module has its own static copy of KJ and Cap'n Proto, with its own event loop in its own
+    # thread. A shared library keeps its copy to itself: its calls bind to its own definitions
+    # (-Bsymbolic-functions), and what the static libraries define is not exported (--exclude-libs).
+    # Otherwise the dynamic linker binds one module's calls (the templates of kj::Promise::wait) to
+    # the copy of another module loaded first, whose thread-local event loop is not this thread's:
+    # "WaitScope not valid for this thread" when two such modules run in one process.
+    get_target_property(type ${target} TYPE)
+    if(type STREQUAL "SHARED_LIBRARY" OR type STREQUAL "MODULE_LIBRARY")
+        target_link_options(${target} PRIVATE "LINKER:-Bsymbolic-functions" "LINKER:--exclude-libs,ALL")
+    endif()
 endfunction()
 
 function(maia_capnp_cargo_environment env_variable depends_variable)
