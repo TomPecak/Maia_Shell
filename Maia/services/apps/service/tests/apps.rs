@@ -1,0 +1,282 @@
+//! The service as a program meets it: started with data and config directories of its own (fake
+//! applications: scripts that write what they got), a client over Cap'n Proto.
+
+use std::cell::RefCell;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use capnp_rpc::{RpcSystem, rpc_twoparty_capnp::Side, twoparty};
+use futures::AsyncReadExt;
+use maia_apps::apps_capnp::{app_service, apps_listener};
+use tokio_util::compat::TokioAsyncReadCompatExt;
+
+const TIMEOUT: Duration = Duration::from_secs(10);
+
+struct Sandbox {
+    root: PathBuf,
+    child: Child,
+    socket: PathBuf,
+}
+
+/// An application whose program writes its arguments and its activation token to <root>/ran-<name>
+fn fake_app(root: &Path, id: &str, name: &str, exec_args: &str, mime: &str) {
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let program = bin.join(name.to_lowercase());
+    std::fs::write(
+        &program,
+        format!("#!/bin/sh\nprintf '%s\\n' \"token=$XDG_ACTIVATION_TOKEN\" \"$@\" >> '{}/ran-{}'\n", root.display(), name.to_lowercase()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let applications = root.join("data/applications");
+    std::fs::create_dir_all(&applications).unwrap();
+    std::fs::write(
+        applications.join(id),
+        format!("[Desktop Entry]\nType=Application\nName={name}\nExec={} {exec_args}\nMimeType={mime}\n", program.display()),
+    )
+    .unwrap();
+}
+
+impl Sandbox {
+    fn start(name: &str) -> Sandbox {
+        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("apps-{name}"));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::create_dir_all(root.join("files")).unwrap();
+        fake_app(&root, "editor.desktop", "Editor", "--edit %F", "text/plain;");
+        fake_app(&root, "viewer.desktop", "Viewer", "%u", "image/png;text/plain;");
+        fake_app(&root, "browser.desktop", "Browser", "%U", "x-scheme-handler/https;");
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"));
+        let socket = runtime.join(format!("mas-test-{}-{name}.sock", std::process::id()));
+        let child = Command::new(env!("CARGO_BIN_EXE_maia-apps-service"))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", root.join("home"))
+            .env("XDG_DATA_HOME", root.join("data"))
+            .env("XDG_DATA_DIRS", root.join("system"))
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_CONFIG_DIRS", root.join("system-config"))
+            .env("XDG_CURRENT_DESKTOP", "X-Test")
+            .env("LANG", "C.UTF-8")
+            .env("MAIA_APPS_SOCKET", &socket)
+            .spawn()
+            .expect("starting maia-apps-service");
+        let started = Instant::now();
+        while std::os::unix::net::UnixStream::connect(&socket).is_err() {
+            assert!(started.elapsed() < TIMEOUT, "the service did not start");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Sandbox { root, child, socket }
+    }
+
+    async fn connect(&self) -> app_service::Client {
+        let stream = tokio::net::UnixStream::connect(&self.socket).await.unwrap();
+        let (reader, writer) = stream.compat().split();
+        let network =
+            twoparty::VatNetwork::new(futures::io::BufReader::new(reader), futures::io::BufWriter::new(writer), Side::Client, Default::default());
+        let mut rpc = RpcSystem::new(Box::new(network), None);
+        let client: app_service::Client = rpc.bootstrap(Side::Server);
+        tokio::task::spawn_local(async move {
+            let _ = rpc.await;
+        });
+        client
+    }
+
+    /// What a fake application wrote, once it wrote it
+    async fn ran(&self, app: &str, lines: usize) -> Vec<String> {
+        let path = self.root.join(format!("ran-{app}"));
+        let started = Instant::now();
+        loop {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let got: Vec<String> = text.lines().map(str::to_string).collect();
+            if got.len() >= lines {
+                return got;
+            }
+            assert!(started.elapsed() < TIMEOUT, "{app} did not run");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_file(&self.socket);
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn local<F: std::future::Future<Output = ()>>(future: F) {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    tokio::task::LocalSet::new().block_on(&runtime, future);
+}
+
+async fn apps_for(apps: &app_service::Client, mime: &str) -> (String, Vec<String>) {
+    let mut request = apps.apps_for_request();
+    request.get().set_mime_type(mime);
+    let reply = request.send().promise.await.unwrap();
+    let r = reply.get().unwrap();
+    let list = r.get_apps().unwrap().iter().map(|a| a.get_id().unwrap().to_string().unwrap()).collect();
+    (r.get_default_app().unwrap().to_string().unwrap(), list)
+}
+
+#[test]
+fn what_opens_a_type_and_the_users_choice() {
+    let sandbox = Sandbox::start("defaults");
+    local(async {
+        let apps = sandbox.connect().await;
+        // No choice yet: the first application of the type
+        let (default, list) = apps_for(&apps, "text/plain").await;
+        assert_eq!(default, "editor.desktop");
+        assert_eq!(list, ["editor.desktop", "viewer.desktop"]);
+        // A kind of text: what opens text opens it
+        let (default, _) = apps_for(&apps, "text/markdown").await;
+        assert_eq!(default, "editor.desktop");
+
+        let mut request = apps.set_default_request();
+        request.get().set_mime_type("text/plain");
+        request.get().set_app("viewer.desktop");
+        let reply = request.send().promise.await.unwrap();
+        assert!(reply.get().unwrap().get_result().unwrap().get_ok());
+        let (default, list) = apps_for(&apps, "text/plain").await;
+        assert_eq!(default, "viewer.desktop");
+        assert_eq!(list, ["viewer.desktop", "editor.desktop"]);
+        let written = std::fs::read_to_string(sandbox.root.join("config/mimeapps.list")).unwrap();
+        assert!(written.contains("[Default Applications]\ntext/plain=viewer.desktop;"), "{written}");
+
+        let mut request = apps.set_default_request();
+        request.get().set_mime_type("text/plain");
+        request.get().set_app("nothing.desktop");
+        let reply = request.send().promise.await.unwrap();
+        assert!(!reply.get().unwrap().get_result().unwrap().get_ok());
+    });
+}
+
+#[test]
+fn launching_with_files_and_a_token() {
+    let sandbox = Sandbox::start("launch");
+    let a = sandbox.root.join("files/a b.txt");
+    let b = sandbox.root.join("files/b.txt");
+    std::fs::write(&a, "a").unwrap();
+    std::fs::write(&b, "b").unwrap();
+    local(async {
+        let apps = sandbox.connect().await;
+        let mut request = apps.launch_request();
+        request.get().set_app("editor.desktop");
+        {
+            let mut uris = request.get().init_uris(2);
+            uris.set(0, a.to_str().unwrap());
+            uris.set(1, format!("file://{}", b.display()).as_str());
+        }
+        request.get().set_activation_token("token-1");
+        let reply = request.send().promise.await.unwrap();
+        assert!(reply.get().unwrap().get_result().unwrap().get_ok());
+        assert_eq!(sandbox.ran("editor", 4).await, ["token=token-1", "--edit", a.to_str().unwrap(), b.to_str().unwrap()]);
+
+        // One URL at a time (%u): a process for each
+        let mut request = apps.launch_request();
+        request.get().set_app("viewer.desktop");
+        {
+            let mut uris = request.get().init_uris(2);
+            uris.set(0, a.to_str().unwrap());
+            uris.set(1, b.to_str().unwrap());
+        }
+        request.send().promise.await.unwrap();
+        let mut ran = sandbox.ran("viewer", 4).await;
+        ran.sort();
+        let a_uri = format!("file://{}", a.display()).replace(' ', "%20");
+        let b_uri = format!("file://{}", b.display());
+        let mut expected = vec!["token=".to_string(), "token=".to_string(), a_uri, b_uri];
+        expected.sort();
+        assert_eq!(ran, expected);
+
+        let mut request = apps.launch_request();
+        request.get().set_app("nothing.desktop");
+        let reply = request.send().promise.await.unwrap();
+        assert!(!reply.get().unwrap().get_result().unwrap().get_ok());
+    });
+}
+
+#[test]
+fn opening_files_and_urls_with_their_defaults() {
+    let sandbox = Sandbox::start("open");
+    let text = sandbox.root.join("files/notes.txt");
+    std::fs::write(&text, "notes").unwrap();
+    local(async {
+        let apps = sandbox.connect().await;
+        let mut request = apps.open_request();
+        {
+            let mut uris = request.get().init_uris(3);
+            uris.set(0, text.to_str().unwrap());
+            uris.set(1, "https://example.org/");
+            uris.set(2, sandbox.root.join("files/missing.txt").to_str().unwrap());
+        }
+        request.get().set_activation_token("t");
+        let reply = request.send().promise.await.unwrap();
+        let result = reply.get().unwrap().get_result().unwrap();
+        // The missing file is reported; the others open
+        assert!(!result.get_ok());
+        assert!(result.get_message().unwrap().to_str().unwrap().contains("missing.txt"));
+        assert_eq!(sandbox.ran("editor", 3).await, ["token=t", "--edit", text.to_str().unwrap()]);
+        assert_eq!(sandbox.ran("browser", 2).await, ["token=t", "https://example.org/"]);
+
+        // A folder with no application for folders
+        let mut request = apps.open_request();
+        request.get().init_uris(1).set(0, sandbox.root.join("files").to_str().unwrap());
+        let reply = request.send().promise.await.unwrap();
+        let message = reply.get().unwrap().get_result().unwrap().get_message().unwrap().to_string().unwrap();
+        assert!(message.contains("No application opens"), "{message}");
+    });
+}
+
+#[derive(Clone, Default)]
+struct Listener(Rc<RefCell<Vec<Vec<String>>>>);
+
+impl apps_listener::Server for Listener {
+    async fn apps(self: Rc<Self>, params: apps_listener::AppsParams, _: apps_listener::AppsResults) -> Result<(), capnp::Error> {
+        let names = params.get()?.get_apps()?.iter().map(|a| a.get_name().unwrap().to_string().unwrap()).collect();
+        self.0.borrow_mut().push(names);
+        Ok(())
+    }
+}
+
+#[test]
+fn applications_installed_later_are_seen() {
+    let sandbox = Sandbox::start("watch");
+    local(async {
+        let apps = sandbox.connect().await;
+        let listener = Listener::default();
+        let mut request = apps.watch_apps_request();
+        request.get().set_listener(capnp_rpc::new_client(listener.clone()));
+        let _subscription = request.send().promise.await.unwrap();
+        let started = Instant::now();
+        while listener.0.borrow().is_empty() {
+            assert!(started.elapsed() < TIMEOUT);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(listener.0.borrow()[0], ["Browser", "Editor", "Viewer"]);
+
+        fake_app(&sandbox.root, "zebra.desktop", "Zebra", "%F", "image/png;");
+        let started = Instant::now();
+        while listener.0.borrow().len() < 2 {
+            assert!(started.elapsed() < TIMEOUT, "the new application was not seen");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(listener.0.borrow()[1], ["Browser", "Editor", "Viewer", "Zebra"]);
+        let (_, list) = apps_for(&apps, "image/png").await;
+        assert_eq!(list, ["viewer.desktop", "zebra.desktop"]);
+
+        std::fs::remove_file(sandbox.root.join("data/applications/zebra.desktop")).unwrap();
+        let started = Instant::now();
+        while listener.0.borrow().len() < 3 {
+            assert!(started.elapsed() < TIMEOUT, "the removal was not seen");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(listener.0.borrow()[2], ["Browser", "Editor", "Viewer"]);
+    });
+}

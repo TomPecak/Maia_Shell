@@ -1,0 +1,336 @@
+//! The Cap'n Proto side of the service (contract ../contract/apps.capnp): AppService, the bootstrap
+//! capability of the service's socket, and the Hub that keeps the index and the listeners.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
+use std::time::Duration;
+
+use capnp_rpc::{RpcSystem, rpc_twoparty_capnp, twoparty};
+use futures::AsyncReadExt;
+use maia_mime::MimeDb;
+use notify::{RecursiveMode, Watcher};
+use tokio::sync::mpsc;
+use tokio_util::compat::TokioAsyncReadCompatExt;
+
+use crate::apps_capnp::{app, app_service, apps_listener, result, subscription};
+use crate::desktop::DesktopEntry;
+use crate::index::{self, Dirs, Index};
+use crate::launch;
+use crate::mimeapps;
+
+/// Changes of the directories are gathered for this long (an installation writes many files)
+const SETTLE: Duration = Duration::from_millis(300);
+
+fn text(reader: capnp::Result<capnp::text::Reader>) -> capnp::Result<String> {
+    Ok(reader?.to_string()?)
+}
+
+fn texts(reader: capnp::Result<capnp::text_list::Reader>) -> capnp::Result<Vec<String>> {
+    reader?.iter().map(|t| Ok(t?.to_string()?)).collect()
+}
+
+fn set_texts(mut list: capnp::text_list::Builder, values: &[String]) {
+    for (i, v) in values.iter().enumerate() {
+        list.set(i as u32, v);
+    }
+}
+
+fn write_app(mut b: app::Builder, a: &DesktopEntry) {
+    b.set_id(&a.id);
+    b.set_name(&a.name);
+    b.set_generic_name(&a.generic_name);
+    b.set_comment(&a.comment);
+    b.set_icon(&a.icon);
+    set_texts(b.reborrow().init_categories(a.categories.len() as u32), &a.categories);
+    set_texts(b.reborrow().init_keywords(a.keywords.len() as u32), &a.keywords);
+    set_texts(b.reborrow().init_mime_types(a.mime_types.len() as u32), &a.mime_types);
+    b.set_terminal(a.terminal);
+    b.set_no_display(a.no_display);
+    b.set_takes_files(a.takes_files());
+}
+
+fn write_result(mut b: result::Builder, outcome: &Result<(), String>) {
+    match outcome {
+        Ok(()) => b.set_ok(true),
+        Err(message) => {
+            b.set_ok(false);
+            b.set_message(message);
+        }
+    }
+}
+
+/// The index, the type database and the listeners; on the event loop's thread
+pub struct Hub {
+    dirs: Dirs,
+    mime: Arc<MimeDb>,
+    index: RefCell<Arc<Index>>,
+    listeners: RefCell<Vec<(u64, apps_listener::Client)>>,
+    next_listener: Cell<u64>,
+}
+
+impl Hub {
+    pub fn new(dirs: Dirs, mime: Arc<MimeDb>, index: Index) -> Rc<Hub> {
+        Rc::new(Hub { dirs, mime, index: RefCell::new(Arc::new(index)), listeners: RefCell::new(Vec::new()), next_listener: Cell::new(1) })
+    }
+
+    pub fn index(&self) -> Arc<Index> {
+        self.index.borrow().clone()
+    }
+
+    /// Follows the desktop entries and the mimeapps.list files: the index is read again a moment
+    /// after they change, and the listeners hear the applications when they changed
+    pub fn watch(hub: &Rc<Hub>) {
+        let (tx, mut rx) = mpsc::unbounded_channel::<()>();
+        let mut watcher = match notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            if event.is_ok() {
+                let _ = tx.send(());
+            }
+        }) {
+            Ok(watcher) => watcher,
+            Err(error) => {
+                eprintln!("maia-apps-service: no inotify, applications installed later are not seen: {error}");
+                return;
+            }
+        };
+        let dirs = &hub.dirs;
+        for data in &dirs.data {
+            let applications = data.join("applications");
+            if applications.is_dir() {
+                let _ = watcher.watch(&applications, RecursiveMode::Recursive);
+            } else if data.is_dir() {
+                // applications/ made later (the user's first own entry)
+                let _ = watcher.watch(data, RecursiveMode::NonRecursive);
+            }
+        }
+        let mut config: Vec<PathBuf> = vec![dirs.config_home.clone()];
+        config.extend(dirs.config_dirs.iter().cloned());
+        for dir in config.iter().filter(|d| d.is_dir()) {
+            let _ = watcher.watch(dir, RecursiveMode::NonRecursive);
+        }
+        let weak = Rc::downgrade(hub);
+        tokio::task::spawn_local(async move {
+            let _watcher = watcher;
+            while rx.recv().await.is_some() {
+                tokio::time::sleep(SETTLE).await;
+                while rx.try_recv().is_ok() {}
+                let Some(hub) = weak.upgrade() else { return };
+                let dirs = hub.dirs.clone();
+                drop(hub);
+                let Ok(index) = tokio::task::spawn_blocking(move || index::scan(&dirs)).await else { continue };
+                let Some(hub) = weak.upgrade() else { return };
+                let changed = hub.index.borrow().apps != index.apps;
+                *hub.index.borrow_mut() = Arc::new(index);
+                if changed {
+                    Hub::tell_all(&hub);
+                }
+            }
+        });
+    }
+
+    fn apps_request(&self, listener: &apps_listener::Client) -> capnp::capability::Request<apps_listener::apps_params::Owned, apps_listener::apps_results::Owned> {
+        let index = self.index();
+        let mut request = listener.apps_request();
+        let mut list = request.get().init_apps(index.apps.len() as u32);
+        for (i, a) in index.apps.iter().enumerate() {
+            write_app(list.reborrow().get(i as u32), a);
+        }
+        request
+    }
+
+    fn tell_all(hub: &Rc<Hub>) {
+        let listeners: Vec<(u64, apps_listener::Client)> = hub.listeners.borrow().clone();
+        for (id, listener) in listeners {
+            let request = hub.apps_request(&listener);
+            let weak = Rc::downgrade(hub);
+            tokio::task::spawn_local(async move {
+                // A listener that is gone goes from the list
+                if request.send().promise.await.is_err() {
+                    if let Some(hub) = weak.upgrade() {
+                        hub.listeners.borrow_mut().retain(|(i, _)| *i != id);
+                    }
+                }
+            });
+        }
+    }
+
+    fn add_listener(hub: &Rc<Hub>, listener: apps_listener::Client) -> u64 {
+        let id = hub.next_listener.get();
+        hub.next_listener.set(id + 1);
+        hub.listeners.borrow_mut().push((id, listener.clone()));
+        let request = hub.apps_request(&listener);
+        tokio::task::spawn_local(async move {
+            let _ = request.send().promise.await;
+        });
+        id
+    }
+}
+
+/// A watch of the applications; its end (cancel, drop, the client gone) removes the listener
+struct Handle {
+    hub: Weak<Hub>,
+    id: u64,
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        if let Some(hub) = self.hub.upgrade() {
+            hub.listeners.borrow_mut().retain(|(i, _)| *i != self.id);
+        }
+    }
+}
+
+impl subscription::Server for Handle {
+    async fn cancel(self: Rc<Self>, _: subscription::CancelParams, _: subscription::CancelResults) -> Result<(), capnp::Error> {
+        if let Some(hub) = self.hub.upgrade() {
+            hub.listeners.borrow_mut().retain(|(i, _)| *i != self.id);
+        }
+        Ok(())
+    }
+}
+
+pub struct Service {
+    hub: Rc<Hub>,
+}
+
+impl Service {
+    pub fn client(hub: Rc<Hub>) -> app_service::Client {
+        capnp_rpc::new_client(Service { hub })
+    }
+}
+
+/// The type of a file or URL: x-scheme-handler/<scheme> for a URL, inode/directory for a folder,
+/// else what shared-mime-info says. Blocking (a stat, sometimes a look at the content).
+fn type_of(mime: &MimeDb, item: &str) -> Result<String, String> {
+    let Some(path) = launch::local_path(item) else {
+        return match item.split_once(':') {
+            Some((scheme, _)) if !scheme.is_empty() => Ok(format!("x-scheme-handler/{}", scheme.to_lowercase())),
+            _ => Err(format!("“{item}” is neither a path nor a URL")),
+        };
+    };
+    let meta = std::fs::metadata(&path).map_err(|_| format!("“{path}” does not exist"))?;
+    if meta.is_dir() {
+        return Ok("inode/directory".into());
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Ok(mime.type_of_file(std::path::Path::new(&path), &name, meta.len(), meta.permissions().mode() & 0o111 != 0))
+}
+
+impl app_service::Server for Service {
+    async fn watch_apps(self: Rc<Self>, params: app_service::WatchAppsParams, mut results: app_service::WatchAppsResults) -> Result<(), capnp::Error> {
+        let id = Hub::add_listener(&self.hub, params.get()?.get_listener()?);
+        results.get().set_subscription(capnp_rpc::new_client(Handle { hub: Rc::downgrade(&self.hub), id }));
+        Ok(())
+    }
+
+    async fn apps_for(self: Rc<Self>, params: app_service::AppsForParams, mut results: app_service::AppsForResults) -> Result<(), capnp::Error> {
+        let mime_type = text(params.get()?.get_mime_type())?;
+        let index = self.hub.index();
+        let (default, apps) = index.apps_for(&self.hub.mime, &mime_type);
+        let mut r = results.get();
+        r.set_default_app(default.map(|a| a.id.as_str()).unwrap_or(""));
+        let mut list = r.init_apps(apps.len() as u32);
+        for (i, a) in apps.iter().enumerate() {
+            write_app(list.reborrow().get(i as u32), a);
+        }
+        Ok(())
+    }
+
+    async fn set_default(self: Rc<Self>, params: app_service::SetDefaultParams, mut results: app_service::SetDefaultResults) -> Result<(), capnp::Error> {
+        let params = params.get()?;
+        let (mime_type, app) = (text(params.get_mime_type())?, text(params.get_app())?);
+        let outcome = if mime_type.is_empty() || !mime_type.contains('/') {
+            Err(format!("“{mime_type}” is not a type"))
+        } else if !app.is_empty() && self.hub.index().get(&app).is_none() {
+            Err(format!("“{app}” is not installed"))
+        } else {
+            let path = self.hub.dirs.user_mimeapps();
+            let written = tokio::task::spawn_blocking(move || mimeapps::set_default(&path, &mime_type, &app)).await;
+            match written {
+                Ok(Ok(())) => {
+                    // At once, not only when the change of the file is heard
+                    let dirs = self.hub.dirs.clone();
+                    if let Ok(index) = tokio::task::spawn_blocking(move || index::scan(&dirs)).await {
+                        *self.hub.index.borrow_mut() = Arc::new(index);
+                    }
+                    Ok(())
+                }
+                Ok(Err(error)) => Err(format!("The choice was not saved: {error}")),
+                Err(error) => Err(error.to_string()),
+            }
+        };
+        write_result(results.get().init_result(), &outcome);
+        Ok(())
+    }
+
+    async fn launch(self: Rc<Self>, params: app_service::LaunchParams, mut results: app_service::LaunchResults) -> Result<(), capnp::Error> {
+        let params = params.get()?;
+        let (id, uris, token) = (text(params.get_app())?, texts(params.get_uris())?, text(params.get_activation_token())?);
+        let index = self.hub.index();
+        let outcome = match index.get(&id) {
+            Some(app) => launch::launch(app, &uris, &token),
+            None => Err(format!("“{id}” is not installed")),
+        };
+        write_result(results.get().init_result(), &outcome);
+        Ok(())
+    }
+
+    async fn open(self: Rc<Self>, params: app_service::OpenParams, mut results: app_service::OpenResults) -> Result<(), capnp::Error> {
+        let params = params.get()?;
+        let (uris, token) = (texts(params.get_uris())?, text(params.get_activation_token())?);
+        let mime = self.hub.mime.clone();
+        let typed = {
+            let uris = uris.clone();
+            tokio::task::spawn_blocking(move || uris.iter().map(|u| type_of(&mime, u)).collect::<Vec<_>>())
+                .await
+                .map_err(|e| capnp::Error::failed(e.to_string()))?
+        };
+        let index = self.hub.index();
+        // By application, in the order of the items: one start for each application
+        let mut order: Vec<String> = Vec::new();
+        let mut by_app: HashMap<String, Vec<String>> = HashMap::new();
+        let mut errors: Vec<String> = Vec::new();
+        for (uri, mime_type) in uris.iter().zip(typed) {
+            match mime_type {
+                Ok(mime_type) => match index.apps_for(&self.hub.mime, &mime_type).0 {
+                    Some(app) => {
+                        if !by_app.contains_key(&app.id) {
+                            order.push(app.id.clone());
+                        }
+                        by_app.entry(app.id.clone()).or_default().push(uri.clone());
+                    }
+                    None => errors.push(format!("No application opens “{}” ({mime_type})", launch::local_path(uri).unwrap_or_else(|| uri.clone()))),
+                },
+                Err(error) => errors.push(error),
+            }
+        }
+        for id in order {
+            if let Some(app) = index.get(&id) {
+                if let Err(error) = launch::launch(app, &by_app[&id], &token) {
+                    errors.push(error);
+                }
+            }
+        }
+        let outcome = if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) };
+        write_result(results.get().init_result(), &outcome);
+        Ok(())
+    }
+}
+
+/// Serves one client connection in the background
+pub fn serve(stream: tokio::net::UnixStream, bootstrap: capnp::capability::Client) {
+    let (reader, writer) = stream.compat().split();
+    let network = twoparty::VatNetwork::new(
+        futures::io::BufReader::new(reader),
+        futures::io::BufWriter::new(writer),
+        rpc_twoparty_capnp::Side::Server,
+        Default::default(),
+    );
+    let rpc_system = RpcSystem::new(Box::new(network), Some(bootstrap));
+    tokio::task::spawn_local(async move {
+        let _ = rpc_system.await;
+    });
+}

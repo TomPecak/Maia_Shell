@@ -162,6 +162,13 @@ kind = "maia-service"
 command = ["${MAIA_POWER_SERVICE:-${MAIA_PREFIX}/libexec/maia-power-service}"]
 restart = "always"
 
+# The applications and what opens what (desktop entries, mimeapps.list), starting them with files
+[[process]]
+name = "maia-apps-service"
+kind = "maia-service"
+command = ["${MAIA_APPS_SERVICE:-${MAIA_PREFIX}/libexec/maia-apps-service}"]
+restart = "always"
+
 # The user's files for file managers and the shells: folders, the trash, copying and moving
 [[process]]
 name = "maia-files-service"
