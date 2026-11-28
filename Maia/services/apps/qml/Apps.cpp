@@ -25,6 +25,10 @@ Apps::Apps(QObject *parent)
     : QObject(parent)
 {
     connect(AppsConnection::instance(), &ServiceLink::connectedChanged, this, &Apps::connectedChanged);
+    connect(AppsConnection::instance(), &AppsConnection::appsChanged, this, [this] {
+        ++m_revision;
+        Q_EMIT appsChanged();
+    });
 }
 
 Apps *Apps::create(QQmlEngine *, QJSEngine *)
@@ -69,6 +73,15 @@ QVariantMap Apps::app(const QString &id) const
 {
     const AppData *app = AppsConnection::instance()->find(id);
     return app ? app->toMap() : QVariantMap();
+}
+
+QString Apps::firstInstalled(const QStringList &ids) const
+{
+    for (const QString &id : ids) {
+        if (AppsConnection::instance()->find(id))
+            return id;
+    }
+    return {};
 }
 
 void Apps::setDefault(const QString &mimeType, const QString &appId, const QJSValue &callback)

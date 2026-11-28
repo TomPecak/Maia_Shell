@@ -31,17 +31,23 @@ class Apps : public QObject
     QML_SINGLETON
 
     Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)
+    // Grows when the applications change (installed, removed): bindings on app() use it
+    Q_PROPERTY(int revision READ revision NOTIFY appsChanged)
 
 public:
     explicit Apps(QObject *parent = nullptr);
     static Apps *create(QQmlEngine *, QJSEngine *);
 
     bool connected() const;
+    int revision() const { return m_revision; }
 
     // callback(defaultApp: id or "", apps: [map]): the default first
     Q_INVOKABLE void appsFor(const QString &mimeType, const QJSValue &callback);
     // An application by id as a map ({} unknown)
     Q_INVOKABLE QVariantMap app(const QString &id) const;
+    // The first of these ids that is installed ("" none): one choice with its alternatives
+    // (["firefox.desktop", "firefox_firefox.desktop"])
+    Q_INVOKABLE QString firstInstalled(const QStringList &ids) const;
     // callback(error): "" when done
     Q_INVOKABLE void setDefault(const QString &mimeType, const QString &appId, const QJSValue &callback = {});
     // Each with the default of its type
@@ -53,10 +59,13 @@ public:
 
 Q_SIGNALS:
     void connectedChanged();
+    void appsChanged();
 
 private:
     void withToken(QWindow *window, const QString &appId, std::function<void(const QString &token)> send);
     std::function<void(const QString &)> reply(const QJSValue &callback);
+
+    int m_revision = 0;
 };
 
 } // namespace MaiaApps

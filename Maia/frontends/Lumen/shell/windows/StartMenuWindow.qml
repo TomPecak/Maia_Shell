@@ -4,13 +4,14 @@ import QtQuick.Templates as T
 import org.kde.layershell 1.0 as LayerShell
 
 import LumenFrontend
+import Maia.Apps
 
 // Start menu, centered above the taskbar.
 //
 // Pages: "home" (pinned applications and recommended files), "all" (all applications,
 // alphabetically) and search results (shown while the search field is not empty).
-// The applications come from the Maia backend (appsListModel), the recommended files
-// and the power actions are mock-ups.
+// The applications come from the Maia backend (appsListModel), the pinned ones from the apps
+// service (Maia.Apps); the recommended files and the power actions are mock-ups.
 FlyoutWindow {
     id: startMenu
 
@@ -41,21 +42,34 @@ FlyoutWindow {
         }
     }
 
-    // Pinned applications (mock selection of common KDE applications)
-    readonly property var pinnedApps: [
-        { name: qsTr("Files"), icon: "system-file-manager", exec: "maia-files" },
-        { name: qsTr("Firefox"), icon: "firefox", exec: "firefox" },
-        { name: qsTr("Terminal"), icon: "utilities-terminal", exec: "konsole" },
-        { name: qsTr("Kate"), icon: "kate", exec: "kate" },
-        { name: qsTr("Discover"), icon: "plasmadiscover", exec: "plasma-discover" },
-        { name: qsTr("Settings"), icon: "preferences-system", exec: "maia-settings" },
-        { name: qsTr("Calculator"), icon: "accessories-calculator", exec: "kcalc" },
-        { name: qsTr("Screenshot"), icon: "spectacle", exec: "spectacle" },
-        { name: qsTr("Documents"), icon: "okular", exec: "okular" },
-        { name: qsTr("Photos"), icon: "gwenview", exec: "gwenview" },
-        { name: qsTr("Music"), icon: "elisa", exec: "elisa" },
-        { name: qsTr("System Monitor"), icon: "utilities-system-monitor", exec: "plasma-systemmonitor" }
+    // Pinned applications: desktop entry ids (each with its alternatives, the first installed one
+    // is shown); name, icon and command come from the apps service (Maia.Apps), as for every
+    // application. Later the user's own choice (ROADMAP: favourite apps shared by every shell).
+    readonly property var pinnedIds: [
+        ["org.maia.files.desktop"],
+        ["firefox.desktop", "firefox_firefox.desktop", "org.mozilla.firefox.desktop"],
+        ["org.kde.konsole.desktop"],
+        ["org.kde.kate.desktop"],
+        ["org.kde.discover.desktop"],
+        ["org.maia.settings.desktop"],
+        ["org.kde.kcalc.desktop", "org.kde.kalk.desktop"],
+        ["org.kde.spectacle.desktop"],
+        ["org.kde.okular.desktop"],
+        ["org.kde.gwenview.desktop"],
+        ["org.kde.elisa.desktop"],
+        ["org.kde.plasma-systemmonitor.desktop"]
     ]
+    readonly property var pinnedApps: {
+        if (Apps.revision < 0)
+            return []
+        const apps = []
+        for (const ids of pinnedIds) {
+            const id = Apps.firstInstalled(ids)
+            if (id.length > 0)
+                apps.push(Apps.app(id))
+        }
+        return apps
+    }
 
     // Recommended files (mock data)
     readonly property var recommended: [
@@ -136,7 +150,11 @@ FlyoutWindow {
 
                             text: modelData.name
                             iconSource: Theme.iconUrl(modelData.icon)
-                            onClicked: Shell.launch(modelData.exec)
+                            // Through the apps service: the session starts it, with the click's token
+                            onClicked: {
+                                Apps.launch(modelData.id, [], startMenu)
+                                Shell.closeFlyouts()
+                            }
                         }
                     }
                 }
