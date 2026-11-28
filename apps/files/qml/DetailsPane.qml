@@ -87,11 +87,10 @@ Item {
             width: 96
             height: 96
 
-            LIcon {
+            FileIcon {
                 visible: pane.selection.length <= 1
                 iconName: pane.entry ? Explorer.fileIcon(pane.entry.iconName, pane.entry.genericIconName, pane.entry.isDir)
                         : pane.tab ? pane.tab.icon : "folder"
-                tinted: false
                 size: 96
             }
 

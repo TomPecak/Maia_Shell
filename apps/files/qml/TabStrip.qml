@@ -155,14 +155,13 @@ Item {
         }
 
         contentItem: Item {
-            LIcon {
+            FileIcon {
                 id: tabIcon
 
                 x: 12
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.verticalCenterOffset: -1
                 iconName: tabButton.tab.icon
-                tinted: false
                 size: 16
             }
 

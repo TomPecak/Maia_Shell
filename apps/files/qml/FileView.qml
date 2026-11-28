@@ -325,12 +325,11 @@ FocusScope {
                             width: details.nameWidth
                             height: parent.height
 
-                            LIcon {
+                            FileIcon {
                                 id: rowIcon
 
                                 anchors.verticalCenter: parent.verticalCenter
                                 iconName: Explorer.fileIcon(row.iconName, row.genericIconName, row.isDir)
-                                tinted: false
                                 size: 16
                             }
 
@@ -475,10 +474,9 @@ FocusScope {
                         spacing: 6
                         opacity: view.cutPaths.indexOf(cell.path) >= 0 ? 0.5 : 1
 
-                        LIcon {
+                        FileIcon {
                             anchors.horizontalCenter: parent.horizontalCenter
                             iconName: Explorer.fileIcon(cell.iconName, cell.genericIconName, cell.isDir)
-                            tinted: false
                             size: icons.iconSize
                         }
 
@@ -638,12 +636,11 @@ FocusScope {
                                     width: homeColumn.width * 0.45
                                     height: parent.height
 
-                                    LIcon {
+                                    FileIcon {
                                         id: recentIcon
 
                                         anchors.verticalCenter: parent.verticalCenter
                                         iconName: Explorer.fileIcon(recentRow.modelData.iconName, recentRow.modelData.genericIconName, false)
-                                        tinted: false
                                         size: 20
                                     }
 
@@ -887,13 +884,12 @@ FocusScope {
         }
 
         contentItem: Item {
-            LIcon {
+            FileIcon {
                 id: placeIcon
 
                 x: Theme.spacingM
                 anchors.verticalCenter: parent.verticalCenter
                 iconName: Explorer.revision >= 0 ? Explorer.folderIcon(place.path) : ""
-                tinted: false
                 size: 40
             }
 
@@ -969,13 +965,12 @@ FocusScope {
         }
 
         contentItem: Item {
-            LIcon {
+            FileIcon {
                 id: driveIcon
 
                 x: Theme.spacingM
                 anchors.verticalCenter: parent.verticalCenter
                 iconName: Explorer.revision >= 0 ? Explorer.folderIcon(driveTile.entry.mountPoint) : ""
-                tinted: false
                 size: 40
             }
 

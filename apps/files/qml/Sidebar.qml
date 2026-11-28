@@ -178,13 +178,12 @@ Item {
                 }
             }
 
-            LIcon {
+            FileIcon {
                 id: icon
 
                 x: 26 + item.depth * 16
                 anchors.verticalCenter: parent.verticalCenter
                 iconName: Explorer.revision >= 0 ? Explorer.folderIcon(item.path) : ""
-                tinted: false
                 size: 16
             }
 

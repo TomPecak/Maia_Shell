@@ -44,6 +44,7 @@ qt_add_qml_module(maia-files
         qml/ConfirmDialog.qml
         qml/ConflictDialog.qml
         qml/OpenWithDialog.qml
+        qml/FileIcon.qml
     SOURCES
         src/Explorer.h src/Explorer.cpp
         src/SingleInstance.h src/SingleInstance.cpp

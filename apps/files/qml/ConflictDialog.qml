@@ -146,8 +146,7 @@ ModalDialog {
             RowLayout {
                 spacing: Theme.spacingS
 
-                LIcon {
-                    tinted: false
+                FileIcon {
                     size: 32
                     iconName: Explorer.fileIcon(side.entry.iconName || "", side.entry.genericIconName || "", side.entry.isDir === true)
                 }

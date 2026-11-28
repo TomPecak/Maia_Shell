@@ -132,10 +132,9 @@ Item {
                 x: Math.min(0, parent.width - width)
                 anchors.verticalCenter: parent.verticalCenter
 
-                LIcon {
+                FileIcon {
                     anchors.verticalCenter: parent.verticalCenter
                     iconName: bar.tab ? bar.tab.icon : "folder"
-                    tinted: false
                     size: 16
                 }
 
