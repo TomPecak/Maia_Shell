@@ -68,6 +68,7 @@ qt_add_qml_module(LumenFrontend
         shell/services/TimerSound.qml
         shell/windows/CalendarWindow.qml
         shell/windows/DesktopMenuWindow.qml
+        shell/windows/MenuKeys.js
         shell/windows/TrayIconButton.qml
         shell/windows/TrayPopupWindow.qml
         shell/windows/QuickSettingsWindow.qml

@@ -18,6 +18,8 @@ T.AbstractButton {
     property bool header: false
     // Reserves a column on the left for the check mark (choice lists)
     property bool checkColumn: false
+    // The row the keyboard is on: lit as under the pointer
+    property bool highlighted: false
 
     // The label colors of iPadOS: primary label (black) and tertiary label (60, 60, 67 at 30 %)
     readonly property color labelColor: "black"
@@ -42,7 +44,7 @@ T.AbstractButton {
         color: "black"
         opacity: !item.enabled ? 0
                : item.pressed ? 0.14
-               : item.hovered ? 0.07
+               : item.hovered || item.highlighted ? 0.07
                : 0
 
         Behavior on opacity { OpacityAnimator { duration: 90 } }

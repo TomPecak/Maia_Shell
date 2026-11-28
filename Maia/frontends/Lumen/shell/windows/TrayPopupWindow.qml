@@ -7,6 +7,8 @@ import Maia.Tray
 
 import LumenFrontend
 
+import "MenuKeys.js" as MenuKeys
+
 // What the system tray of the taskbar opens: the hidden icons ("^") and the menu of an item, as
 // menus of Lumen (LMenu, the desktop's menu) above the taskbar, next to the button that opened
 // them. Submenus open to the side when the mouse rests on their row (or at a click), like the
@@ -17,6 +19,10 @@ import LumenFrontend
 //
 // Like the desktop menu, a transparent window over the whole screen, shown only while something is
 // open: a click outside closes it, as do Escape and the loss of the keyboard focus.
+//
+// The keyboard: Up and Down (Home, End) move through the rows that can be picked in the deepest open
+// menu, Return, Enter or Space picks the row or opens its submenu, Right opens a submenu, Left
+// closes the deepest one. The row under the pointer is the keyboard's row too.
 Window {
     id: window
 
@@ -40,7 +46,11 @@ Window {
     LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityOnDemand
     LayerShell.Window.activateOnShow: true
 
-    onOpenChanged: d.hadFocus = false
+    onOpenChanged: {
+        d.hadFocus = false
+        if (open)
+            keys.forceActiveFocus()
+    }
 
     // Close when the window loses the keyboard focus, e.g. after a global shortcut
     onActiveChanged: {
@@ -58,13 +68,15 @@ Window {
         function onTrayMenuItemIdChanged() {
             d.levels = []
             d.waited = false
+            d.pendingFirst = -1
+            mainLevel.current = -1
             if (Shell.trayMenuItemId !== 0)
                 waitTimer.restart()
         }
     }
 
     Shortcut {
-        sequences: ["Escape", "Left"]
+        sequences: ["Escape"]
         enabled: window.open
         onActivated: {
             if (d.levels.length > 0)
@@ -80,6 +92,50 @@ Window {
         anchors.fill: parent
         acceptedButtons: Qt.AllButtons
         onPressed: Shell.closeTray()
+    }
+
+    Item {
+        id: keys
+
+        focus: true
+
+        Keys.onPressed: event => {
+            if (Shell.trayMenuItemId === 0 || !menu.open)
+                return
+            const level = d.levelAt(d.levels.length)
+            if (!level)
+                return
+            switch (event.key) {
+            case Qt.Key_Down:
+                level.move(1)
+                break
+            case Qt.Key_Up:
+                level.move(-1)
+                break
+            case Qt.Key_Home:
+                level.current = MenuKeys.first(level.selectable())
+                break
+            case Qt.Key_End:
+                level.current = MenuKeys.last(level.selectable())
+                break
+            case Qt.Key_Return:
+            case Qt.Key_Enter:
+            case Qt.Key_Space:
+                level.pick(false)
+                break
+            case Qt.Key_Right:
+                level.pick(true)
+                break
+            case Qt.Key_Left:
+                if (d.levels.length === 0)
+                    return
+                d.closeFrom(d.levels.length - 1)
+                break
+            default:
+                return
+            }
+            event.accepted = true
+        }
     }
 
     // --- The hidden icons ---
@@ -192,6 +248,8 @@ Window {
         y: Math.max(window.screenMargin, Math.min(Shell.trayMenuPosition.y - Theme.spacingS, window.bottomLimit) - height)
 
         MenuLevel {
+            id: mainLevel
+
             depth: 0
             model: trayMenu.entries
         }
@@ -238,15 +296,64 @@ Window {
 
         property int depth: 0
         property var model: null
+        // The row the keyboard is on, -1 none (the pointer moves it too)
+        property int current: -1
+        // Opened from the keyboard: its first row is taken once it has rows (an application may
+        // fill a submenu only when it opens)
+        property bool selectFirst: false
 
         width: parent ? parent.width : 0
 
+        onModelChanged: current = -1
+        Component.onCompleted: {
+            d.registerLevel(depth, level)
+            if (d.pendingFirst === depth) {
+                d.pendingFirst = -1
+                selectFirst = true
+                current = MenuKeys.first(selectable())
+                selectFirst = current < 0
+            }
+        }
+        Component.onDestruction: d.unregisterLevel(depth, level)
+
+        // Which rows can be picked
+        function selectable() {
+            const list = []
+            for (let i = 0; i < rows.count; ++i) {
+                const entry = rows.itemAt(i)
+                list.push(entry !== null && !entry.separator && entry.enabled)
+            }
+            return list
+        }
+
+        function move(delta) {
+            current = MenuKeys.step(selectable(), current, delta)
+        }
+
+        // The keyboard picks its row: a submenu opens (onlySubmenu: Right, nothing else)
+        function pick(onlySubmenu) {
+            const entry = current >= 0 ? rows.itemAt(current) : null
+            if (!entry || (onlySubmenu && !entry.submenu))
+                return
+            entry.pick(true)
+        }
+
         Repeater {
+            id: rows
+
             model: level.model
+
+            onCountChanged: {
+                if (level.selectFirst && level.current < 0) {
+                    level.current = MenuKeys.first(level.selectable())
+                    level.selectFirst = level.current < 0
+                }
+            }
 
             delegate: Column {
                 id: entry
 
+                required property int index
                 required property int entryId
                 required property bool separator
                 required property string label
@@ -259,6 +366,17 @@ Window {
                 required property bool submenu
 
                 width: level.width
+
+                // A click, or the keyboard (which also takes the first row of the submenu)
+                function pick(byKeyboard) {
+                    if (entry.submenu) {
+                        if (byKeyboard)
+                            d.pendingFirst = level.depth + 1
+                        d.openSubmenu(level.depth, row, entry.entryId)
+                    } else {
+                        trayMenu.trigger(entry.entryId, window)
+                    }
+                }
 
                 LMenuSeparator {
                     visible: entry.separator
@@ -277,20 +395,19 @@ Window {
                     iconColor: Theme.accent
                     iconSource: entry.toggle !== 0 ? "" : entry.iconSource
                     iconIsMask: entry.iconIsMask
-                    highlighted: d.levels.length > level.depth && d.levels[level.depth].entryId === entry.entryId
+                    highlighted: (d.levels.length > level.depth && d.levels[level.depth].entryId === entry.entryId)
+                                 || level.current === entry.index
                     Accessible.checkable: entry.toggle !== 0
                     Accessible.checked: entry.checked
 
                     onHoveredChanged: {
-                        if (hovered)
-                            d.hover(level.depth, entry.submenu && entry.enabled ? row : null, entry.entryId)
+                        if (!hovered)
+                            return
+                        if (entry.enabled)
+                            level.current = entry.index
+                        d.hover(level.depth, entry.submenu && entry.enabled ? row : null, entry.entryId)
                     }
-                    onClicked: {
-                        if (entry.submenu)
-                            d.openSubmenu(level.depth, row, entry.entryId)
-                        else
-                            trayMenu.trigger(entry.entryId, window)
-                    }
+                    onClicked: entry.pick(false)
                 }
             }
         }
@@ -301,6 +418,23 @@ Window {
 
         property bool hadFocus: false
         property bool waited: false
+        // The menus by depth (0 the item's menu), and the depth whose menu takes its first row when
+        // it comes (opened from the keyboard)
+        property var levelItems: ({})
+        property int pendingFirst: -1
+
+        function registerLevel(depth, item) {
+            levelItems[depth] = item
+        }
+
+        function unregisterLevel(depth, item) {
+            if (levelItems[depth] === item)
+                delete levelItems[depth]
+        }
+
+        function levelAt(depth) {
+            return levelItems[depth] ?? null
+        }
         // The open submenus: { entryId, x, y, width } of the row that opened each
         property var levels: []
         readonly property bool anySubmenuVisible: levels.length > 0

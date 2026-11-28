@@ -6,6 +6,7 @@ import Maia.Tray
 import MaiaFrontend
 
 import "../menu"
+import "MenuKeys.js" as MenuKeys
 
 // What the tray opens, above the dock: the panel with all items ("+N" on the plate) and the menu
 // of an item. Both are menus of Maia (MenuPanel.qml, the desktop's menu): they grow out of the
@@ -15,6 +16,10 @@ import "../menu"
 //
 // The menu opens once the application has sent it (ready), so it never grows in front of the
 // user; an application that does not answer within a moment gets a menu that says so.
+//
+// The keyboard: Up and Down (Home, End) move through the rows that can be picked, Return, Enter
+// or Space picks the row or opens its submenu, Right opens a submenu, Left or Backspace goes back,
+// Escape closes. The row under the pointer is the keyboard's row too.
 //
 // Fills the whole window; the parent gives it the window's input region while it is open.
 Item {
@@ -66,6 +71,8 @@ Item {
     onMenuItemIdChanged: {
         d.levels = []
         d.waited = false
+        mainLevel.current = -1
+        subLevel.selectFirst = false
         if (menuItemId === 0)
             return
         d.menuOverPanel = panelOpen
@@ -87,6 +94,43 @@ Item {
         id: keyHandler
 
         focus: true
+
+        Keys.onPressed: event => {
+            if (overlay.menuItemId === 0 || !menuPanel.open)
+                return
+            const level = d.levels.length > 0 ? subLevel : mainLevel
+            switch (event.key) {
+            case Qt.Key_Down:
+                level.move(1)
+                break
+            case Qt.Key_Up:
+                level.move(-1)
+                break
+            case Qt.Key_Home:
+                level.current = MenuKeys.first(level.selectable())
+                break
+            case Qt.Key_End:
+                level.current = MenuKeys.last(level.selectable())
+                break
+            case Qt.Key_Return:
+            case Qt.Key_Enter:
+            case Qt.Key_Space:
+                level.pick(false)
+                break
+            case Qt.Key_Right:
+                level.pick(true)
+                break
+            case Qt.Key_Left:
+            case Qt.Key_Backspace:
+                if (d.levels.length === 0)
+                    return
+                d.back()
+                break
+            default:
+                return
+            }
+            event.accepted = true
+        }
 
         Keys.onEscapePressed: {
             if (d.levels.length > 0)
@@ -214,6 +258,8 @@ Item {
         transformOrigin: d.menuOverPanel ? Item.Top : d.origin
 
         MenuLevel {
+            id: mainLevel
+
             model: trayMenu.entries
             onEntryOpened: (entryId, label, row) => d.push(entryId, label, row)
         }
@@ -248,6 +294,8 @@ Item {
         MenuSeparator { group: true }
 
         MenuLevel {
+            id: subLevel
+
             model: submenuPanel.level ? trayMenu.submenu(submenuPanel.level.entryId) : null
             onEntryOpened: (entryId, label, row) => d.push(entryId, label, row)
         }
@@ -258,13 +306,51 @@ Item {
         id: level
 
         property var model: null
+        // The row the keyboard is on, -1 none (the pointer moves it too)
+        property int current: -1
+        // Opened from the keyboard: its first row is taken once it has rows (an application may
+        // fill a submenu only when it opens)
+        property bool selectFirst: false
 
         signal entryOpened(int entryId, string label, Item row)
 
         width: parent ? parent.width : 0
 
+        onModelChanged: current = -1
+
+        // Which rows can be picked
+        function selectable() {
+            const list = []
+            for (let i = 0; i < rows.count; ++i) {
+                const entry = rows.itemAt(i)
+                list.push(entry !== null && !entry.separator && entry.enabled)
+            }
+            return list
+        }
+
+        function move(delta) {
+            current = MenuKeys.step(selectable(), current, delta)
+        }
+
+        // The keyboard picks its row: a submenu opens (onlySubmenu: Right, nothing else)
+        function pick(onlySubmenu) {
+            const entry = current >= 0 ? rows.itemAt(current) : null
+            if (!entry || (onlySubmenu && !entry.submenu))
+                return
+            entry.pick(true)
+        }
+
         Repeater {
+            id: rows
+
             model: level.model
+
+            onCountChanged: {
+                if (level.selectFirst && level.current < 0) {
+                    level.current = MenuKeys.first(level.selectable())
+                    level.selectFirst = level.current < 0
+                }
+            }
 
             delegate: Column {
                 id: entry
@@ -282,6 +368,17 @@ Item {
                 required property bool submenu
 
                 width: level.width
+
+                // A click, or the keyboard (which also takes the first row of a submenu)
+                function pick(byKeyboard) {
+                    if (entry.submenu) {
+                        level.entryOpened(entry.entryId, entry.label, row)
+                        if (byKeyboard)
+                            d.selectFirstInSubmenu()
+                    } else {
+                        trayMenu.trigger(entry.entryId, overlay.Window.window)
+                    }
+                }
 
                 MenuSeparator {
                     visible: entry.separator
@@ -305,15 +402,15 @@ Item {
                     hasSubmenu: entry.submenu
                     checkColumn: level.model && level.model.hasToggles
                     checked: entry.toggle !== 0 && entry.checked
+                    highlighted: level.current === entry.index
                     Accessible.checkable: entry.toggle !== 0
                     Accessible.checked: entry.checked
 
-                    onClicked: {
-                        if (entry.submenu)
-                            level.entryOpened(entry.entryId, entry.label, row)
-                        else
-                            trayMenu.trigger(entry.entryId, overlay.Window.window)
+                    onHoveredChanged: {
+                        if (hovered && entry.enabled)
+                            level.current = entry.index
                     }
+                    onClicked: entry.pick(false)
                 }
             }
         }
@@ -367,9 +464,21 @@ Item {
             submenuPanel.replay()
         }
 
+        // The submenu just opened takes its first row as soon as it has one
+        function selectFirstInSubmenu() {
+            subLevel.current = -1
+            subLevel.selectFirst = true
+            const first = MenuKeys.first(subLevel.selectable())
+            if (first >= 0) {
+                subLevel.current = first
+                subLevel.selectFirst = false
+            }
+        }
+
         function back() {
             if (levels.length === 0)
                 return
+            subLevel.selectFirst = false
             trayMenu.submenuClosed(levels[levels.length - 1].entryId)
             levels = levels.slice(0, levels.length - 1)
             if (levels.length > 0)
