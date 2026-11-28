@@ -48,7 +48,7 @@ Window {
     visible: true
     color: "transparent"
     flags: Qt.Window | Qt.FramelessWindowHint
-    title: currentTab ? currentTab.title + " — " + qsTr("File Explorer") : qsTr("File Explorer")
+    title: currentTab ? currentTab.title + " — " + qsTr("Maia Files") : qsTr("Maia Files")
 
     Component.onCompleted: {
         newTab(initialPath || Explorer.startPage)

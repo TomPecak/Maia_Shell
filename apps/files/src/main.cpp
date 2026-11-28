@@ -1,4 +1,4 @@
-// maia-files [<folder>] [--view details|large|medium] [--search <text>] [--details]: Maia's file
+// maia-files-app [<folder>] [--view details|large|medium] [--search <text>] [--details]: Maia's file
 // manager (see ../CMakeLists.txt and ../README.md). A second start opens a window in the running
 // one.
 //
@@ -56,7 +56,7 @@ int main(int argc, char *argv[])
     // The names of the shell: the frontend's theme settings (light or dark, accent) are read from
     // the same file, ~/.config/maia/<version>/maia.conf
     MaiaPaths::setupApplicationNames();
-    QGuiApplication::setApplicationDisplayName(QStringLiteral("Files"));
+    QGuiApplication::setApplicationDisplayName(QStringLiteral("Maia Files"));
     QGuiApplication::setDesktopFileName(QStringLiteral("org.maia.files"));
 
     QCommandLineParser parser;

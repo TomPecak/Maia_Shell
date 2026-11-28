@@ -104,7 +104,7 @@ contracts (see "Principles" below).
       drives, recent files, the freedesktop trash, new folder, rename, copy and move as jobs with
       progress and conflict questions) and `Maia.Files`; `maia-apps-service` (desktop entries,
       mimeapps.list, Open with) and `Maia.Apps`; the session starts applications (`startApp`);
-      Maia Files (`apps/files`, `maia-files`) is Lumen's File Explorer as a program of its own,
+      Maia Files (`apps/files`, `maia-files-app`) is Lumen's File Explorer as a program of its own,
       replacing the mock-up in the shell.
 - [ ] **Files, what is left:** drag and drop; drives through UDisks2 (mount, eject, followed live);
       thumbnails; copies shown as jobs of the notification service; the Maia (tablet) face;

@@ -152,7 +152,11 @@ FlyoutWindow {
                             iconSource: Theme.iconUrl(modelData.icon)
                             // Through the apps service: the session starts it, with the click's token
                             onClicked: {
-                                Apps.launch(modelData.id, [], startMenu)
+                                const app = modelData
+                                Apps.launch(app.id, [], startMenu, error => {
+                                    if (error.length > 0)
+                                        console.warn("[StartMenu] " + app.id + ": " + error)
+                                })
                                 Shell.closeFlyouts()
                             }
                         }

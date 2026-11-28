@@ -1,6 +1,6 @@
 # Maia Files
 
-`maia-files [<folder>|trash:] [--view details|large|medium] [--search <text>] [--details]`: the
+`maia-files-app [<folder>|trash:] [--view details|large|medium] [--search <text>] [--details]`: the
 file manager of Maia. A program of its own, not a window of the shell: a big folder or a crash
 never holds up the shell, other programs open it (`org.maia.files.desktop` opens
 `inode/directory`), and it is a window on the taskbar like any other. One process per session: a
@@ -39,7 +39,7 @@ drives), the details pane.
 ## Trying it from a build
 
 ```bash
-cd <worktree> && (env -u MAIA_SESSION_SOCKET build-claude/cargo/debug/maia-apps-service & build-claude/cargo/debug/maia-files-service & sleep 1; LD_LIBRARY_PATH=build-claude/bin QML_IMPORT_PATH=build-claude/qml MAIA_FRONTENDS_PATH=Maia/frontends build-claude/bin/maia-files; kill $(jobs -p))
+cd <worktree> && (env -u MAIA_SESSION_SOCKET build-claude/cargo/debug/maia-apps-service & build-claude/cargo/debug/maia-files-service & sleep 1; LD_LIBRARY_PATH=build-claude/bin QML_IMPORT_PATH=build-claude/qml MAIA_FRONTENDS_PATH=Maia/frontends build-claude/bin/maia-files-app; kill $(jobs -p))
 ```
 
 `--screenshot <file.png> [--delay <ms>]` saves the first window and exits (offscreen works for

@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=Files
-Name[pl]=Pliki
+Name=Maia Files
+Name[pl]=Maia Pliki
 GenericName=File Manager
 GenericName[pl]=Menedżer plików
 Comment=Browse and manage your files
 Comment[pl]=Przeglądaj pliki i zarządzaj nimi
-Exec=maia-files %U
+Exec=maia-files-app %U
 Icon=system-file-manager
 MimeType=inode/directory;
 Categories=Qt;System;FileTools;FileManager;

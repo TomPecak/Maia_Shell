@@ -126,7 +126,7 @@ QtObject {
     // --- Applications ---
 
     // Starts an application through the Maia backend and closes the open flyout.
-    // The File Explorer is Maia Files, a program of its own (maia-files, apps/files).
+    // The File Explorer is Maia Files, a program of its own (maia-files-app, apps/files).
     function launch(exec) {
         if (exec && typeof backend !== "undefined" && backend)
             backend.runCommand(exec)

@@ -1,4 +1,4 @@
-# Maia Files (maia-files): the file manager of Maia.
+# Maia Files (maia-files-app): the file manager of Maia.
 #
 # A program of its own, not a window of the shell: a big folder or a crash never holds up the
 # shell, other programs open it (xdg-open of a folder, the desktop entry's inode/directory), and
@@ -19,9 +19,9 @@ find_package(KF6 ${REQUIRED_KF_VERSION} REQUIRED COMPONENTS WindowSystem)
 
 qt_standard_project_setup(REQUIRES ${REQUIRED_QT_VERSION})
 
-qt_add_executable(maia-files src/main.cpp)
+qt_add_executable(maia-files-app src/main.cpp)
 
-qt_add_qml_module(maia-files
+qt_add_qml_module(maia-files-app
     URI Maia.FilesApp
     VERSION 1.0
     QML_FILES
@@ -51,17 +51,17 @@ qt_add_qml_module(maia-files
         src/IconProvider.h
 )
 
-target_include_directories(maia-files PRIVATE src)
+target_include_directories(maia-files-app PRIVATE src)
 # Maia::FrontendModules: the frontend module symlink, the same rule as the shell. Maia::Files: the
 # Files singleton that Explorer reads its places and drives from
-target_link_libraries(maia-files PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Network
+target_link_libraries(maia-files-app PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Network
     KF6::WindowSystem Maia::FrontendModules Maia::Paths Maia::Files)
-maia_target_qml_import_dir(maia-files)
-target_compile_definitions(maia-files PRIVATE
+maia_target_qml_import_dir(maia-files-app)
+target_compile_definitions(maia-files-app PRIVATE
     MAIA_VERSION_STRING="${MAIA_VERSION}"
     MAIA_FRONTENDS_DIR="${CMAKE_INSTALL_PREFIX}/frontends"
 )
-maia_target_qml_imports(maia-files Maia.Files Maia.Apps)
+maia_target_qml_imports(maia-files-app Maia.Files Maia.Apps)
 
-install(TARGETS maia-files ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+install(TARGETS maia-files-app ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 install(FILES org.maia.files.desktop DESTINATION ${KDE_INSTALL_APPDIR})
