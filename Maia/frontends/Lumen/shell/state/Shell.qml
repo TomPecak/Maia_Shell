@@ -126,28 +126,11 @@ QtObject {
     // --- Applications ---
 
     // Starts an application through the Maia backend and closes the open flyout.
-    // "lumen:files" is the built-in File Explorer of Lumen (apps/files).
+    // The File Explorer is Maia Files, a program of its own (maia-files, apps/files).
     function launch(exec) {
-        if (exec === "lumen:files")
-            openFileExplorer()
-        else if (exec && typeof backend !== "undefined" && backend)
+        if (exec && typeof backend !== "undefined" && backend)
             backend.runCommand(exec)
         closeFlyouts()
-    }
-
-    // --- File Explorer (built-in application window) ---
-
-    // The window exists while it is open (created by Main.qml)
-    property bool fileExplorerOpen: false
-
-    // Asks the open window to come to the front (or to minimize when it is active)
-    signal fileExplorerActivationRequested()
-
-    function openFileExplorer() {
-        if (fileExplorerOpen)
-            fileExplorerActivationRequested()
-        else
-            fileExplorerOpen = true
     }
 
     // --- Session and power ---

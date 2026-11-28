@@ -3,7 +3,6 @@ import org.kde.layershell 1.0 as LayerShell
 import Maia.Appearance
 import Maia.Session
 
-import "../apps/files"
 import "desktop"
 import "services"
 import "windows"
@@ -19,7 +18,6 @@ import LumenFrontend
 // - flyouts: start menu, calendar and notifications, quick settings, widgets,
 // - notification popups (Maia.Notifications.Center), bottom right above the taskbar,
 // - context menu of the desktop, kitchen timer,
-// - built-in applications: File Explorer (apps/files, a normal window).
 Window {
     id: desktop
 
@@ -86,11 +84,4 @@ Window {
     TrayPopupWindow {}
     TimerWindow {}
     NotificationPopupsWindow {}
-
-    // Built-in File Explorer, exists while it is open
-    Instantiator {
-        active: Shell.fileExplorerOpen
-
-        delegate: FileExplorerWindow {}
-    }
 }

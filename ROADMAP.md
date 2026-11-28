@@ -100,10 +100,15 @@ contracts (see "Principles" below).
       D-Bus in the shell process).
 - [ ] **Mock-ups in Lumen's quick settings:** airplane mode (NetworkManager and rfkill), night light
       (KWin's night light, or the compositor's).
-- [ ] **Files.** Lumen's file explorer shows a mock file system (`apps/files/MockFileSystem.js`).
-      A files service: folder listing with change watching, MIME types and icon names, create,
-      rename, the freedesktop trash, copy and move as jobs with progress (they would show like
-      Dolphin's copies), search, recent files, drives (UDisks2). Later thumbnails and remote places.
+- [x] **Files** (2026-11-29, branch `maia/files`): `maia-files-service` (folders live, search, places,
+      drives, recent files, the freedesktop trash, new folder, rename, copy and move as jobs with
+      progress and conflict questions) and `Maia.Files`; `maia-apps-service` (desktop entries,
+      mimeapps.list, Open with) and `Maia.Apps`; the session starts applications (`startApp`);
+      Maia Files (`apps/files`, `maia-files`) is Lumen's File Explorer as a program of its own,
+      replacing the mock-up in the shell.
+- [ ] **Files, what is left:** drag and drop; drives through UDisks2 (mount, eject, followed live);
+      thumbnails; copies shown as jobs of the notification service; the Maia (tablet) face;
+      remote places.
 - [x] **Notifications: files and icon actions** (2026-11-16): previews of `x-kde-urls` (open, drag,
       show in folder), icon buttons for `action-icons`; images in the body left out on purpose.
 - [ ] **Notifications, what is left:** history on disk.

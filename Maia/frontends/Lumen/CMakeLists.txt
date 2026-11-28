@@ -25,18 +25,6 @@ qt_add_qml_module(LumenFrontend
     QML_FILES
         shell/Main.qml
         ${LUMEN_QML_SINGLETONS}
-        apps/files/CommandBar.qml
-        apps/files/DetailsPane.qml
-        apps/files/ExplorerButton.qml
-        apps/files/ExplorerTab.qml
-        apps/files/ExplorerToolTip.qml
-        apps/files/FileExplorerWindow.qml
-        apps/files/FileView.qml
-        apps/files/MockFileSystem.js
-        apps/files/NavigationBar.qml
-        apps/files/Sidebar.qml
-        apps/files/StatusBar.qml
-        apps/files/TabStrip.qml
         components/AccentButton.qml
         components/AppTile.qml
         components/CalendarView.qml

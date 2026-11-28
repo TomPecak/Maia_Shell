@@ -43,7 +43,7 @@ FlyoutWindow {
 
     // Pinned applications (mock selection of common KDE applications)
     readonly property var pinnedApps: [
-        { name: qsTr("Files"), icon: "system-file-manager", exec: "lumen:files" },
+        { name: qsTr("Files"), icon: "system-file-manager", exec: "maia-files" },
         { name: qsTr("Firefox"), icon: "firefox", exec: "firefox" },
         { name: qsTr("Terminal"), icon: "utilities-terminal", exec: "konsole" },
         { name: qsTr("Kate"), icon: "kate", exec: "kate" },
