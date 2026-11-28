@@ -138,12 +138,20 @@ Window {
         }
     }
 
-    // --- The hidden icons ---
+    // --- The hidden icons: the passive ones and those the taskbar has no room for ---
+
+    // What the taskbar shows (the same rules as its own model)
+    TrayItemsModel {
+        id: onBar
+
+        filter: TrayItemsModel.Shown
+        maximumCount: Shell.trayShownLimit
+    }
 
     TrayItemsModel {
         id: hiddenItems
 
-        filter: TrayItemsModel.Passive
+        excluded: onBar
     }
 
     LMenu {

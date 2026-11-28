@@ -35,6 +35,20 @@ Window {
     // Where the taskbar begins on the screen (it is anchored to the bottom edge)
     readonly property real screenTop: Screen.height - height
 
+    // How many tray icons fit between the centre (start, search, the windows) and quick settings.
+    // "^" is counted always, so that its coming and going never changes the room.
+    readonly property int trayRoom: {
+        const free = (width - centerRow.width) / 2 - Theme.spacingL - Theme.spacingS
+                     - quickSettingsButton.width - clockButton.width - 32 - 3 * Theme.spacingXS
+        return Math.max(1, Math.floor(free / (32 + Theme.spacingXS)))
+    }
+
+    Binding {
+        target: Shell
+        property: "trayShownLimit"
+        value: taskbar.trayRoom
+    }
+
     Rectangle {
         anchors.fill: parent
         color: Theme.taskbar
@@ -87,6 +101,8 @@ Window {
     // --- Center: start, search, open windows ---
 
     Row {
+        id: centerRow
+
         anchors.centerIn: parent
         spacing: Theme.spacingXS
 
@@ -155,7 +171,8 @@ Window {
         anchors.verticalCenter: parent.verticalCenter
         spacing: Theme.spacingXS
 
-        // The icons the applications put away (passive), in the overflow; "^" only when there are
+        // The icons the applications put away (passive) and those the taskbar has no room for, in the
+        // overflow; "^" only when there are
         TaskbarButton {
             id: overflowButton
 
@@ -174,14 +191,18 @@ Window {
             TrayItemsModel {
                 id: trayHidden
 
-                filter: TrayItemsModel.Passive
+                excluded: trayOnBar
             }
         }
 
-        // The icons the applications show (active, or needing attention), in the order of the tray
+        // The icons the applications show (active, or needing attention), in the order of the tray, as
+        // many as there is room for (those that need attention first)
         Repeater {
             model: TrayItemsModel {
+                id: trayOnBar
+
                 filter: TrayItemsModel.Shown
+                maximumCount: Shell.trayShownLimit
             }
 
             // An item around the button: the roles do not hide the button's own properties
@@ -235,6 +256,8 @@ Window {
 
         // Network, volume and battery: opens quick settings
         SubtleButton {
+            id: quickSettingsButton
+
             height: 40
             highlighted: Shell.activeFlyout === "quickSettings"
             leftPadding: Theme.spacingM
@@ -265,6 +288,8 @@ Window {
 
         // Clock: opens the calendar and notifications
         SubtleButton {
+            id: clockButton
+
             height: 40
             highlighted: Shell.activeFlyout === "calendar"
             leftPadding: Theme.spacingM

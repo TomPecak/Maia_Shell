@@ -30,6 +30,8 @@ QtObject {
     // --- System tray: the hidden icons and the menu of an item (TrayPopupWindow) ---
 
     property bool trayOverflowOpen: false
+    // How many icons the taskbar has room for (TaskbarWindow): the rest are in the overflow
+    property int trayShownLimit: -1
     // Where the overflow opens: the right end of the "^" button, in the coordinates of the screen
     property point trayOverflowPosition: Qt.point(0, 0)
     // The item whose menu is open (0: none), and where: the top left of its button on the screen

@@ -224,7 +224,9 @@ void TrayItemsModel::refresh()
     const int countBefore = int(m_rows.size());
     const int attentionBefore = m_attentionCount;
     int hidden = 0;
-    const QList<ItemData> target = select(TrayConnection::instance()->items().values(), m_filter, m_maximumCount, &hidden);
+    QList<ItemData> target = select(TrayConnection::instance()->items().values(), m_filter, m_maximumCount, &hidden);
+    if (m_excluded)
+        target.removeIf([this](const ItemData &item) { return m_excluded->holds(item.id); });
 
     QSet<quint32> wanted;
     wanted.reserve(target.size());
@@ -271,6 +273,31 @@ void TrayItemsModel::refresh()
         m_hiddenCount = hidden;
         Q_EMIT hiddenCountChanged();
     }
+}
+
+bool TrayItemsModel::holds(quint32 itemId) const
+{
+    return std::any_of(m_rows.cbegin(), m_rows.cend(), [itemId](const ItemData &row) { return row.id == itemId; });
+}
+
+void TrayItemsModel::setExcluded(TrayItemsModel *model)
+{
+    if (model == this)
+        model = nullptr;
+    if (m_excluded == model)
+        return;
+    if (m_excluded)
+        disconnect(m_excluded, nullptr, this, nullptr);
+    m_excluded = model;
+    if (model) {
+        // Its rows decide ours: also when it changes after us in the same batch of the service
+        connect(model, &QAbstractItemModel::rowsInserted, this, &TrayItemsModel::refresh);
+        connect(model, &QAbstractItemModel::rowsRemoved, this, &TrayItemsModel::refresh);
+        connect(model, &QAbstractItemModel::modelReset, this, &TrayItemsModel::refresh);
+        connect(model, &QObject::destroyed, this, &TrayItemsModel::refresh);
+    }
+    Q_EMIT excludedChanged();
+    refresh();
 }
 
 void TrayItemsModel::setFilter(Filter filter)

@@ -95,6 +95,7 @@ private Q_SLOTS:
     void menusFollowTheApplication();
     void pixelsBecomeFiles();
     void freedesktopNamesWorkToo();
+    void anOverflowHoldsWhatARowLeavesOut();
     void itemsGoWithTheirApplication();
 
 private:
@@ -345,6 +346,36 @@ void TestTray::freedesktopNamesWorkToo()
     menu.setActive(true);
     QTRY_VERIFY_WITH_TIMEOUT(menu.ready(), 5000);
     QCOMPARE(menu.entries()->rowCount(), 3);
+}
+
+// Lumen's taskbar: a row with room for some, "^" for the rest; the two never share an item
+void TestTray::anOverflowHoldsWhatARowLeavesOut()
+{
+    TrayItemsModel row;
+    row.setFilter(TrayItemsModel::Shown);
+    row.setMaximumCount(1);
+    TrayItemsModel overflow;
+    overflow.setExcluded(&row);
+    FakeApp first(m_environment, {QStringLiteral("--title"), QStringLiteral("First")});
+    QTRY_COMPARE_WITH_TIMEOUT(row.rowCount(), 1, 5000);
+    FakeApp second(m_environment, {QStringLiteral("--title"), QStringLiteral("Second")});
+    FakeApp passive(m_environment, {QStringLiteral("--title"), QStringLiteral("Passive"), QStringLiteral("--status"), QStringLiteral("Passive")});
+    QTRY_COMPARE_WITH_TIMEOUT(overflow.rowCount(), 2, 5000);
+    QCOMPARE(row.rowCount(), 1);
+    const uint onRow = row.index(0).data(TrayItemsModel::ItemIdRole).toUInt();
+    for (int i = 0; i < overflow.rowCount(); ++i)
+        QVERIFY(overflow.index(i).data(TrayItemsModel::ItemIdRole).toUInt() != onRow);
+
+    // More room: the second comes onto the row and leaves the overflow; the passive one stays there
+    row.setMaximumCount(2);
+    QCOMPARE(row.rowCount(), 2);
+    QCOMPARE(overflow.rowCount(), 1);
+    QCOMPARE(overflow.index(0).data(TrayItemsModel::TitleRole).toString(), QStringLiteral("Passive"));
+    // No room at all: everything in the overflow
+    row.setMaximumCount(0);
+    QCOMPARE(overflow.rowCount(), 3);
+    overflow.setExcluded(nullptr);
+    QCOMPARE(overflow.rowCount(), 3);
 }
 
 void TestTray::itemsGoWithTheirApplication()

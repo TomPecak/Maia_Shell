@@ -12,6 +12,8 @@
 //   specification lists them), then by when the item came. A change of status never moves an item.
 // - maximumCount: items that need attention are taken first, then the others in order; the rows
 //   are still in order. hiddenCount: the items of the filter left out.
+// - excluded: the items another model holds are left out, e.g. an overflow next to a row that has
+//   only room for some (Lumen's "^": TrayItemsModel { excluded: taskbarItems }).
 // - Icons: *IconSource is what to give an Image or Kirigami.Icon: the theme's icon when the theme
 //   has it, otherwise the item's image (pixels, a file of the application's own directory).
 //   currentIconSource is the icon to show now (the attention icon while it needs attention).
@@ -25,6 +27,7 @@
 
 #include <QAbstractListModel>
 #include <QList>
+#include <QPointer>
 #include <QtQml/qqmlregistration.h>
 
 namespace MaiaTray {
@@ -39,6 +42,8 @@ class TrayItemsModel : public QAbstractListModel
     // -1: all of the filter
     Q_PROPERTY(int maximumCount READ maximumCount WRITE setMaximumCount NOTIFY maximumCountChanged)
     Q_PROPERTY(int hiddenCount READ hiddenCount NOTIFY hiddenCountChanged)
+    // Another model whose items this one leaves out (null: none)
+    Q_PROPERTY(MaiaTray::TrayItemsModel *excluded READ excluded WRITE setExcluded NOTIFY excludedChanged)
     // Rows that need attention
     Q_PROPERTY(int attentionCount READ attentionCount NOTIFY attentionCountChanged)
 
@@ -86,6 +91,10 @@ public:
     void setFilter(Filter filter);
     int maximumCount() const { return m_maximumCount; }
     void setMaximumCount(int count);
+    TrayItemsModel *excluded() const { return m_excluded; }
+    void setExcluded(TrayItemsModel *model);
+    // Whether a row holds the item
+    bool holds(quint32 itemId) const;
     int hiddenCount() const { return m_hiddenCount; }
     int attentionCount() const { return m_attentionCount; }
 
@@ -104,6 +113,7 @@ Q_SIGNALS:
     void filterChanged();
     void maximumCountChanged();
     void hiddenCountChanged();
+    void excludedChanged();
     void attentionCountChanged();
 
 private:
@@ -111,6 +121,7 @@ private:
     static QList<int> changedRoles(const ItemData &before, const ItemData &after);
 
     QList<ItemData> m_rows;
+    QPointer<TrayItemsModel> m_excluded;
     Filter m_filter = All;
     int m_maximumCount = -1;
     int m_hiddenCount = 0;
