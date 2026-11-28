@@ -21,8 +21,8 @@ import org.kde.layershell 1.0 as LayerShell
 // the window is anchored to at the moment (top and bottom are always anchored).
 //
 // This file runs in a separate client process, started by MProxyWindow in Main.qml.
-// The process gets the initial geometry from the MProxyWindow item, all changes of the
-// geometry and anchors are made here. The process has this one window only: with more
+// Its geometry and anchors are all made here (the dock's width, the screen's height at the
+// start). The process has this one window only: with more
 // windows in one process the QML animations are not synchronized with the frames and jump.
 // The panel with the state of the experiment is a part of the window.
 Window {

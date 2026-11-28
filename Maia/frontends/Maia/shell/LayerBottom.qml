@@ -12,8 +12,8 @@ Window{
 
 
     // Na Waylandzie pozycji okna nie ustawia się przez x/y (kompozytor je ignoruje),
-    // tylko przez layer-shell: warstwę i kotwiczenie do krawędzi ekranu.
-    // Kotwiczenie odpowiada anchorom MProxyWindow w Main.qml (prawy górny róg).
+    // tylko przez layer-shell: warstwę i kotwiczenie do krawędzi ekranu (tu: wszystkie cztery,
+    // więc rozmiar daje kompozytor).
     LayerShell.Window.scope: "maia-bottom-layer"
     LayerShell.Window.layer: LayerShell.Window.LayerBottom
     LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorRight | LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft
@@ -43,11 +43,11 @@ Window{
     }
 
 
-    AvailableFonts{
-    //anchors.centerIn: parent
-    anchors.right: parent.right
-    anchors.bottom: parent.bottom
-    }
+    // A list of the fonts on the wallpaper, for trying out the smoothness of scrolling (off for now)
+    // AvailableFonts{
+    //     anchors.right: parent.right
+    //     anchors.bottom: parent.bottom
+    // }
 
 
 }

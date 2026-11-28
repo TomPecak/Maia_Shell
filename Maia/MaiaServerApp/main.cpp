@@ -45,10 +45,6 @@ Q_IMPORT_QML_PLUGIN(Maia_BackendPlugin) // URI, '.' dots replaced with '_'
 void getCmdLineOptions(const QCoreApplication &app,
                        QString &modeOption,
                        QString &sourceOption,
-                       int &x,
-                       int &y,
-                       int &width,
-                       int &height,
                        int &swapInterval,
                        QString &proxyWindowAddress,
                        bool &proxyVisibleOption);
@@ -60,8 +56,7 @@ static void signalHandler(int signal)
     QCoreApplication::exit();
 }
 
-void setWindowGeometry(
-    QQmlApplicationEngine &engine, int x, int y, int width, int height, bool visible);
+void showWindow(QQmlApplicationEngine &engine, bool visible);
 
 int main(int argc, char *argv[])
 {
@@ -99,16 +94,12 @@ int main(int argc, char *argv[])
 
     //INIT APPLICATION OPTIONS
     QString modeOption, sourceOption, proxyWinAddress;
-    int xOption, yOption, widthOption, heightOption, swapInterwalOption;
+    int swapInterwalOption;
     bool proxyVisibleOption;
 
     getCmdLineOptions(app,
                       modeOption,
                       sourceOption,
-                      xOption,
-                      yOption,
-                      widthOption,
-                      heightOption,
                       swapInterwalOption,
                       proxyWinAddress,
                       proxyVisibleOption);
@@ -213,7 +204,7 @@ int main(int argc, char *argv[])
         if (engine.rootObjects().isEmpty())
             return -1;
 
-        setWindowGeometry(engine, xOption, yOption, widthOption, heightOption, proxyVisibleOption);
+        showWindow(engine, proxyVisibleOption);
         server.installWindow(engine);
 
         auto retValue = app.exec();
@@ -227,10 +218,6 @@ int main(int argc, char *argv[])
 void getCmdLineOptions(const QCoreApplication &app,
                        QString &modeOption,
                        QString &sourceOption,
-                       int &x,
-                       int &y,
-                       int &width,
-                       int &height,
                        int &swapInterval,
                        QString &proxyWindowAddress,
                        bool &proxyVisible)
@@ -243,10 +230,6 @@ void getCmdLineOptions(const QCoreApplication &app,
     // Define command-line options
     QCommandLineOption modeOpt(QStringLiteral("mode"), QStringLiteral("Set application mode (server/client)"), QStringLiteral("value"), QStringLiteral("server"));
     QCommandLineOption sourceOpt(QStringLiteral("source"), QStringLiteral("Set QML source URL (e.g., qrc:///Clock3D.qml)"), QStringLiteral("value"));
-    QCommandLineOption xOpt(QStringLiteral("x"), QStringLiteral("Set window X position"), QStringLiteral("x"), QStringLiteral("100"));
-    QCommandLineOption yOpt(QStringLiteral("y"), QStringLiteral("Set window Y position"), QStringLiteral("y"), QStringLiteral("100"));
-    QCommandLineOption widthOpt(QStringLiteral("width"), QStringLiteral("Set window width"), QStringLiteral("width"), QStringLiteral("800"));
-    QCommandLineOption heightOpt(QStringLiteral("height"), QStringLiteral("Set window height"), QStringLiteral("height"), QStringLiteral("600"));
     QCommandLineOption swapIntervalOpt(QStringLiteral("swap-interval"), QStringLiteral("Set swap interval"), QStringLiteral("value"), QStringLiteral("1"));
     QCommandLineOption proxyWinAddressOpt(QStringLiteral("proxy-window-addr"),
                                           QStringLiteral("Set proxy window local socket address"),
@@ -261,10 +244,6 @@ void getCmdLineOptions(const QCoreApplication &app,
     // Add options to parser
     parser.addOptions({modeOpt,
                        sourceOpt,
-                       xOpt,
-                       yOpt,
-                       widthOpt,
-                       heightOpt,
                        swapIntervalOpt,
                        proxyWinAddressOpt,
                        proxyVisibleOpt}); // Dodaj proxyVisibleOpt
@@ -276,10 +255,6 @@ void getCmdLineOptions(const QCoreApplication &app,
     modeOption = parser.value(modeOpt);
     sourceOption = parser.value(sourceOpt);
     proxyWindowAddress = parser.value(proxyWinAddressOpt);
-    x = 100;
-    y = 100;
-    width = 800;
-    height = 600;
     swapInterval = 1;
     proxyVisible = false;
 
@@ -310,7 +285,7 @@ void getCmdLineOptions(const QCoreApplication &app,
         }
     }
 
-    // Parse geometry options with validation
+    // Parse the integer options with validation
     auto parseIntOption = [&parser](const QCommandLineOption &opt, int &target, const char *name) {
         if (parser.isSet(opt)) {
             bool ok;
@@ -324,37 +299,22 @@ void getCmdLineOptions(const QCoreApplication &app,
         }
     };
 
-    parseIntOption(xOpt, x, "--x");
-    parseIntOption(yOpt, y, "--y");
-    parseIntOption(widthOpt, width, "--width");
-    parseIntOption(heightOpt, height, "--height");
     parseIntOption(swapIntervalOpt, swapInterval, "--swap-interval");
 }
 
-void setWindowGeometry(
-    QQmlApplicationEngine &engine, int x, int y, int width, int height, bool visible)
+// The window of a client process: its file gives its size and place (on Wayland a program cannot
+// place its windows; layer-shell anchors them), the server only whether it is shown
+void showWindow(QQmlApplicationEngine &engine, bool visible)
 {
-    if (engine.rootObjects().isEmpty()) {
-        qDebug() << "No root objects available to set geometry.";
-    }
-
-    QObject *rootObject = engine.rootObjects().first();
-    QQuickWindow *window = qobject_cast<QQuickWindow *>(rootObject);
-
+    auto *window = engine.rootObjects().isEmpty() ? nullptr : qobject_cast<QQuickWindow *>(engine.rootObjects().first());
     if (!window) {
-        qDebug() << "Root object is not a QQuickWindow!";
+        qDebug() << "The root object of the window file is not a window";
+        return;
     }
-
-    window->setGeometry(x, y, width, height);
-
-    if (visible) {
+    if (visible)
         window->show();
-    } else {
+    else
         window->hide();
-    }
-
-    qDebug() << "Ustawiono geometrię okna: x=" << x << ", y=" << y << ", width=" << width
-             << ", height=" << height;
 }
 
 #include "main.moc"

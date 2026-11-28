@@ -109,7 +109,6 @@ Window{
 
     // Na Waylandzie pozycji okna nie ustawia się przez x/y (kompozytor je ignoruje),
     // tylko przez layer-shell: warstwę i kotwiczenie do krawędzi ekranu.
-    // Kotwiczenie odpowiada anchorom MProxyWindow w Main.qml (prawy górny róg).
     LayerShell.Window.scope: "maia-top-layer"
     LayerShell.Window.layer: LayerShell.Window.LayerTop
     LayerShell.Window.anchors: layerAnchors

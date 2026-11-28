@@ -107,17 +107,12 @@ Window {
         }
     }
 
-    // The experiment runs in a separate process. The client process gets the geometry of
-    // this item once, at its start: the width of the dock and the height of the screen.
+    // The experiment runs in a separate process; its window gives its own size and place
     MProxyWindow {
         id: experiment
 
         source: "ExperimentWindow.qml"
         proxyVisible: true
-        anchors.left: parent.left
-        anchors.top: parent.top
-        width: 96
-        height: desktop.height
         swapInterval: 1
     }
 }

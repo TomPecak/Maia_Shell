@@ -8,15 +8,12 @@
 #include <QUuid>
 #include <QVariant>
 
-MProxyWindow::MProxyWindow(QQuickItem *parent)
-    : QQuickItem(parent)
+MProxyWindow::MProxyWindow(QObject *parent)
+    : QObject(parent)
     , m_swapInterval(1)
     , m_serverName(QStringLiteral("/tmp/MProxyWindowServer%1")
                        .arg(QUuid::createUuid().toString(QUuid::WithoutBraces).remove(u'-')))
 {
-    setFlag(ItemHasContents, false);
-    setVisible(false);
-
     m_process = new QProcess(this);
     m_winController = new ProxyWindowController(this);
 
@@ -42,8 +39,12 @@ MProxyWindow::MProxyWindow(QQuickItem *parent)
             &ProxyWindowController::proxyWindowConnected,
             this,
             &MProxyWindow::handleProxyWindowConnected);
+}
 
-    connect(this, &QQuickItem::windowChanged, this, &MProxyWindow::onWindowChanged);
+void MProxyWindow::componentComplete()
+{
+    m_complete = true;
+    startProcess();
 }
 
 MProxyWindow::~MProxyWindow()
@@ -89,6 +90,9 @@ void MProxyWindow::setSource(const QUrl &source)
     if (m_sourceUrl != finalSource) {
         m_sourceUrl = finalSource;
         Q_EMIT sourceChanged();
+        // A source set after the start (from a binding or a script)
+        if (m_complete)
+            startProcess();
     }
 }
 
@@ -120,26 +124,6 @@ void MProxyWindow::setSwapInterval(const int swapInterval)
     }
 }
 
-void MProxyWindow::onWindowChanged(QQuickWindow *window)
-{
-    if (window) {
-        connect(window,
-                &QQuickWindow::afterSynchronizing,
-                this,
-                &MProxyWindow::onAfterSynchronizing,
-                Qt::UniqueConnection);
-    }
-}
-
-void MProxyWindow::onAfterSynchronizing()
-{
-    startProcess(); //we start windows after synchornization becaouse after synchronization window geomerty is calculated
-    disconnect(window(),
-               &QQuickWindow::afterSynchronizing,
-               this,
-               &MProxyWindow::onAfterSynchronizing); // Disconnect to avoid multiple calls
-}
-
 void MProxyWindow::startProcess()
 {
     if (m_process->state() == QProcess::Running) {
@@ -158,14 +142,6 @@ void MProxyWindow::startProcess()
                         m_sourceUrl.toString(),
                         QStringLiteral("--proxy-window-addr"),
                         m_serverName,
-                        QStringLiteral("--x"),
-                        QString::number(x()),
-                        QStringLiteral("--y"),
-                        QString::number(y()),
-                        QStringLiteral("--width"),
-                        QString::number(width()),
-                        QStringLiteral("--height"),
-                        QString::number(height()),
                         QStringLiteral("--swap-interval"),
                         QString::number(swapInterval()),
                         QStringLiteral("--proxy-visible"),
