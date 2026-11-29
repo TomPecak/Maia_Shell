@@ -51,6 +51,7 @@ qt_add_qml_module(MaiaFrontend
         QML_FILES shell/library/AppLibrary.qml
         QML_FILES shell/library/AppLibraryItem.qml
         QML_FILES shell/library/SearchField.qml
+        QML_FILES shell/library/WheelScroller.qml
         QML_FILES shell/notifications/ActionGlyphs.js
         QML_FILES shell/notifications/NotificationButton.qml
         QML_FILES shell/notifications/NotificationFiles.qml

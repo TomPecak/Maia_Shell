@@ -247,6 +247,13 @@ Item {
                     Controls.ScrollBar.vertical: Controls.ScrollBar {
                         policy: Controls.ScrollBar.AsNeeded
                     }
+
+                    // Qt's own wheel step is a fraction of a row: one notch is one row of icons
+                    WheelScroller {
+                        parent: grid
+                        flickable: grid
+                        lineHeight: library.cellHeight / Math.max(1, Qt.styleHints.wheelScrollLines)
+                    }
                 }
 
                 // Empty state of the search, worded like iPadOS
