@@ -59,7 +59,7 @@ target_compile_definitions(maia-settings PRIVATE
     MAIA_FRONTENDS_DIR="${CMAKE_INSTALL_PREFIX}/frontends"
 )
 # The pages import these at run time
-maia_target_qml_imports(maia-settings Maia.Network Maia.Power Maia.Notifications.Settings)
+maia_target_qml_imports(maia-settings Maia.Network Maia.Power Maia.Notifications.Settings Maia.Apps)
 
 install(TARGETS maia-settings ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 # The program by its full path: the prefix's bin/ is not in the session's PATH, and the entry is
@@ -70,3 +70,4 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.maia.settings.desktop DESTINATION 
 add_subdirectory(pages/network)
 add_subdirectory(pages/power)
 add_subdirectory(pages/notifications)
+add_subdirectory(pages/defaultapps)

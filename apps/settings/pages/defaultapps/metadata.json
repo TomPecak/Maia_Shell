@@ -1,0 +1,12 @@
+{
+    "id": "defaultapps",
+    "name": "Default Apps",
+    "description": "Web browser, email, files, terminal and what opens your files",
+    "description[pl]": "Przeglądarka, poczta, pliki, terminal i czym otwierać pliki",
+    "icon": "applications-other-symbolic",
+    "order": 60,
+    "main": "DefaultAppsPage.qml",
+    "formFactors": ["desktop"],
+    "keywords": ["default", "applications", "apps", "browser", "web", "email", "mail", "files", "file manager", "terminal", "console", "music", "video", "images", "photos", "pdf", "text", "editor", "open with"],
+    "keywords[pl]": ["domyślne", "aplikacje", "programy", "przeglądarka", "internet", "poczta", "email", "pliki", "menedżer plików", "terminal", "konsola", "muzyka", "wideo", "obrazy", "zdjęcia", "pdf", "tekst", "edytor", "otwórz za pomocą"]
+}
