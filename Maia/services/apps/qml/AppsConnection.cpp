@@ -1,5 +1,7 @@
 #include "AppsConnection.h"
 
+#include "AppCatalog.h"
+
 #include <QCoreApplication>
 #include <QTimer>
 
@@ -95,8 +97,9 @@ public:
 protected:
     kj::Promise<void> apps(AppsContext context) override
     {
-        QList<AppData> list = readApps(context.getParams().getApps());
-        m_connection->toGui([c = m_connection, list = std::move(list)] { c->setApps(list); });
+        // Sorted and prepared for searching here, not in the GUI thread
+        auto catalog = AppCatalog::build(readApps(context.getParams().getApps()));
+        m_connection->toGui([c = m_connection, catalog = std::move(catalog)] { c->setCatalog(catalog); });
         return kj::READY_NOW;
     }
 
@@ -106,6 +109,7 @@ private:
 
 AppsConnection::AppsConnection(const QString &socketPath, QObject *parent)
     : ServiceLink(socketPath, QStringLiteral("Maia.Apps"), parent)
+    , m_catalog(AppCatalog::empty())
 {
     start();
 }
@@ -131,20 +135,21 @@ QString AppsConnection::defaultSocketPath()
     return socketPathFor("MAIA_APPS_SOCKET", QStringLiteral("apps"));
 }
 
-const AppData *AppsConnection::find(const QString &id) const
+const QList<AppData> &AppsConnection::apps() const
 {
-    for (const AppData &app : m_apps) {
-        if (app.id == id)
-            return &app;
-    }
-    return nullptr;
+    return m_catalog->apps();
 }
 
-void AppsConnection::setApps(const QList<AppData> &apps)
+const AppData *AppsConnection::find(const QString &id) const
 {
-    if (m_apps == apps)
+    return m_catalog->find(id);
+}
+
+void AppsConnection::setCatalog(std::shared_ptr<const AppCatalog> catalog)
+{
+    if (catalog->apps() == m_catalog->apps())
         return;
-    m_apps = apps;
+    m_catalog = std::move(catalog);
     Q_EMIT appsChanged();
 }
 

@@ -19,9 +19,12 @@
 #include <QVariantMap>
 
 #include <functional>
+#include <memory>
 #include <optional>
 
 namespace MaiaApps {
+
+class AppCatalog;
 
 struct AppData {
     QString id;
@@ -40,6 +43,13 @@ struct AppData {
     QVariantMap toMap() const;
 };
 
+} // namespace MaiaApps
+
+// Only implicitly shared Qt values: moved in memory at once in a list
+Q_DECLARE_TYPEINFO(MaiaApps::AppData, Q_RELOCATABLE_TYPE);
+
+namespace MaiaApps {
+
 class AppsConnection final : public ServiceLink
 {
     Q_OBJECT
@@ -51,9 +61,11 @@ public:
     static AppsConnection *instance();
     static QString defaultSocketPath();
 
-    // Sorted by name
-    const QList<AppData> &apps() const { return m_apps; }
+    // Sorted by name (AppCatalog: the order of the session's language)
+    const QList<AppData> &apps() const;
     const AppData *find(const QString &id) const;
+    // All of them as one snapshot, with their search keys; a new one after every change
+    const std::shared_ptr<const AppCatalog> &catalog() const { return m_catalog; }
 
     // error "" when done; without a connection: an error at once
     using Done = std::function<void(const QString &error)>;
@@ -77,10 +89,10 @@ protected:
 
 private:
     friend class AppsListenerImpl;
-    void setApps(const QList<AppData> &apps);
+    void setCatalog(std::shared_ptr<const AppCatalog> catalog);
     void request(QObject *context, Done done, std::function<kj::Promise<QString>()> send);
 
-    QList<AppData> m_apps;
+    std::shared_ptr<const AppCatalog> m_catalog;
 
     // KJ thread
     std::optional<Contract::AppService::Client> m_service;

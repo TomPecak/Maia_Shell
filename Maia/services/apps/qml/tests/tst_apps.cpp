@@ -4,6 +4,7 @@
 // Plain string literals in the expectations
 #undef QT_NO_CAST_FROM_ASCII
 
+#include "AppCatalog.h"
 #include "Apps.h"
 #include "AppsConnection.h"
 #include "AppsModel.h"
@@ -13,6 +14,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QProcess>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -31,10 +33,18 @@ private Q_SLOTS:
     void whatOpensAType();
     void launchingAndOpening();
     void aNewApplication();
+    void folding();
+    void searching();
+    void searchResultsOnly();
+    void quietChanges();
+    void manyApplications();
     void terminals();
 
 private:
     void fakeApp(const QString &id, const QString &name, const QString &args, const QString &mimeTypes, bool noDisplay = false);
+    // A desktop entry of these lines (after Type=Application), in data/applications/<id>
+    void entry(const QString &id, const QString &lines);
+    static QStringList names(const AppsModel &model);
     QStringList ran(const QString &app, int lines);
 
     std::unique_ptr<QTemporaryDir> m_root;
@@ -60,6 +70,23 @@ void TestApps::fakeApp(const QString &id, const QString &name, const QString &ar
     entry.write(QStringLiteral("[Desktop Entry]\nType=Application\nName=%1\nGenericName=%1 program\nExec=%2 %3\nMimeType=%4\nIcon=%5\n%6")
                     .arg(name, program, args, mimeTypes, name.toLower(), noDisplay ? "NoDisplay=true\n" : "")
                     .toUtf8());
+}
+
+void TestApps::entry(const QString &id, const QString &lines)
+{
+    const QString path = m_root->path() + "/data/applications/" + id;
+    QDir().mkpath(QFileInfo(path).path());
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(("[Desktop Entry]\nType=Application\nExec=/bin/true\n" + lines).toUtf8());
+}
+
+QStringList TestApps::names(const AppsModel &model)
+{
+    QStringList out;
+    for (int row = 0; row < model.count(); ++row)
+        out.append(model.data(model.index(row), AppsModel::NameRole).toString());
+    return out;
 }
 
 QStringList TestApps::ran(const QString &app, int lines)
@@ -208,6 +235,139 @@ void TestApps::aNewApplication()
     fakeApp("zebra.desktop", "Zebra", "%F", "image/png;");
     QTRY_COMPARE_WITH_TIMEOUT(model.count(), before + 1, 5000);
     QCOMPARE(model.get(model.count() - 1).value("name").toString(), QStringLiteral("Zebra"));
+}
+
+void TestApps::folding()
+{
+    QCOMPARE(AppCatalog::fold("Żółw ŁÓDŹ"), QStringLiteral("zolw lodz"));
+    QCOMPARE(AppCatalog::fold("Straße Æsir"), QStringLiteral("strasse aesir"));
+    // Words as people see them, folded
+    QCOMPARE(AppCatalog::query("  LibreOffice  text-Edytor ").words, (QStringList{"libre", "office", "text", "edytor"}));
+    QVERIFY(AppCatalog::query(" -  ").isEmpty());
+
+    // In the order of the language (numbers as numbers), whatever the order they came in
+    auto catalog = AppCatalog::build({{.id = "b.desktop", .name = "App 10"}, {.id = "a.desktop", .name = "app 9"}, {.id = "c.desktop", .name = "Ábaco"}});
+    QCOMPARE(catalog->at(0).name, QStringLiteral("Ábaco"));
+    QCOMPARE(catalog->at(1).name, QStringLiteral("app 9"));
+    QCOMPARE(catalog->at(2).name, QStringLiteral("App 10"));
+    QCOMPARE(catalog->find("b.desktop")->name, QStringLiteral("App 10"));
+    QCOMPARE(catalog->find("none.desktop"), nullptr);
+}
+
+void TestApps::searching()
+{
+    entry("org.libreoffice.writer.desktop", "Name=LibreOffice Writer\nGenericName=Word Processor\nKeywords=Text;Document;\nIcon=writer\n");
+    entry("org.kde.kwrite.desktop", "Name=KWrite\nGenericName=Text Editor\nComment=A simple text editor\n");
+    entry("org.kde.konsole2.desktop", "Name=Terminal Emulator\nKeywords=shell;prompt;\n");
+    entry("zolw.desktop", "Name=Żółw\nComment=Rysuje żółwiem\n");
+    AppsModel model;
+    QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+    QTRY_VERIFY_WITH_TIMEOUT(model.indexOf("zolw.desktop") >= 0 && model.indexOf("org.kde.kwrite.desktop") >= 0
+                                 && model.indexOf("org.libreoffice.writer.desktop") >= 0 && model.indexOf("org.kde.konsole2.desktop") >= 0,
+                             5000);
+
+    // The start of a word of the name ("Office"), before what only the generic name has
+    model.setFilter("off");
+    QCOMPARE(names(model), (QStringList{"LibreOffice Writer"}));
+    // The start of a word of the name before what is inside a name
+    model.setFilter("writ");
+    QCOMPARE(names(model), (QStringList{"LibreOffice Writer", "KWrite"}));
+    // The generic name before a keyword, before the comment
+    model.setFilter("text");
+    QCOMPARE(names(model), (QStringList{"KWrite", "LibreOffice Writer"}));
+    // A keyword; the program of the id
+    model.setFilter("prompt");
+    QCOMPARE(names(model), (QStringList{"Terminal Emulator"}));
+    model.setFilter("konsole2");
+    QCOMPARE(names(model), (QStringList{"Terminal Emulator"}));
+    // Diacritics and case aside, both ways
+    model.setFilter("ZOLW");
+    QCOMPARE(names(model), (QStringList{"Żółw"}));
+    model.setFilter("żółw");
+    QCOMPARE(names(model), (QStringList{"Żółw"}));
+    // Every word must match
+    model.setFilter("text proc");
+    QCOMPARE(names(model), (QStringList{"LibreOffice Writer"}));
+    model.setFilter("text nothing");
+    QCOMPARE(model.count(), 0);
+    // Among equal places the shorter name first
+    model.setFilter("e");
+    QVERIFY(model.count() >= 2);
+    QCOMPARE(names(model).first(), QStringLiteral("Editor"));
+}
+
+void TestApps::searchResultsOnly()
+{
+    AppsModel model;
+    model.setOnlyMatches(true);
+    QCOMPARE(model.count(), 0);
+    model.setFilter("kwr");
+    QCOMPARE(names(model), (QStringList{"KWrite"}));
+    model.setFilter("  ");
+    QCOMPARE(model.count(), 0);
+}
+
+void TestApps::quietChanges()
+{
+    // Typing and deleting moves, inserts and removes rows: the view keeps its delegates
+    AppsModel model;
+    QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+    QSignalSpy resets(&model, &QAbstractItemModel::modelReset);
+    QSignalSpy filterChanged(&model, &AppsModel::filterChanged);
+    const QStringList all = names(model);
+    // The rows already follow the filter when it says it changed
+    int countAtSignal = -1;
+    connect(&model, &AppsModel::filterChanged, this, [&] { countAtSignal = model.count(); });
+    for (const QString &text : {"w", "wr", "wri", "wr", "w", "", "t", "te", "tex", "text", "te", ""}) {
+        model.setFilter(text);
+        QCOMPARE(countAtSignal, model.count());
+    }
+    QCOMPARE(resets.count(), 0);
+    QCOMPARE(filterChanged.count(), 12);
+    QCOMPARE(names(model), all);
+
+    // An application installed while the list is shown: one row in its place
+    QSignalSpy inserted(&model, &QAbstractItemModel::rowsInserted);
+    entry("aardvark.desktop", "Name=Aardvark\n");
+    QTRY_COMPARE_WITH_TIMEOUT(model.count(), all.size() + 1, 5000);
+    QCOMPARE(inserted.count(), 1);
+    QCOMPARE(names(model).first(), QStringLiteral("Aardvark"));
+    QCOMPARE(resets.count(), 0);
+}
+
+void TestApps::manyApplications()
+{
+    // More applications than a usual system has, each with keywords and a comment
+    constexpr int kMany = 800;
+    for (int i = 0; i < kMany; ++i) {
+        entry(QStringLiteral("bulk/app%1.desktop").arg(i),
+              QStringLiteral("Name=Bulk Program %1\nGenericName=Generic Tool %2\nComment=Does thing number %1 with ąę\nKeywords=alpha%1;beta;\n")
+                  .arg(i)
+                  .arg(i % 37));
+    }
+    AppsModel model;
+    // Entries of a subdirectory are "bulk-app0.desktop"
+    QTRY_VERIFY_WITH_TIMEOUT(model.indexOf(QStringLiteral("bulk-app%1.desktop").arg(kMany - 1)) >= 0, 10000);
+    const int total = model.count();
+    QVERIFY(total > kMany);
+
+    // Each key typed and deleted: well under a frame (16 ms), in the GUI thread, also in a debug
+    // build (a few runs of new rows at once, "ąę" after "alpha7": the runs go in whole)
+    QElapsedTimer timer;
+    qint64 slowest = 0;
+    for (const QString &text : {"b", "bu", "bul", "bulk", "bulk ", "bulk p", "bulk pr", "bulk pro", "bulk pro", "bulk pr", "bulk", "b", "",
+                                "g", "ge", "gen", "too", "tool 3", "beta", "alpha7", "ąę", "x", ""}) {
+        timer.start();
+        model.setFilter(text);
+        slowest = std::max(slowest, timer.nsecsElapsed());
+    }
+    qInfo() << "slowest filter change with" << total << "applications:" << slowest / 1000 << "us";
+    QVERIFY2(slowest < 8'000'000, qPrintable(QStringLiteral("%1 us").arg(slowest / 1000)));
+    QCOMPARE(model.count(), total);
+    // Numbers as numbers
+    model.setFilter("bulk program");
+    QCOMPARE(model.get(0).value("name").toString(), QStringLiteral("Bulk Program 0"));
+    QCOMPARE(model.get(2).value("name").toString(), QStringLiteral("Bulk Program 2"));
 }
 
 void TestApps::terminals()

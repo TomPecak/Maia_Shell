@@ -21,6 +21,7 @@ qt_add_qml_module(MaiaApps
     SOURCES
         ServiceLink.h ServiceLink.cpp
         AppsConnection.h AppsConnection.cpp
+        AppCatalog.h AppCatalog.cpp
         Apps.h Apps.cpp
         AppsModel.h AppsModel.cpp
 )
