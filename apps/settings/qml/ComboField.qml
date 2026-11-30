@@ -4,8 +4,56 @@ import QtQuick.Templates as T
 import LumenFrontend
 
 // Fluent combo box. model: [{ text, value }]; currentValue / indexOfValue() as in Qt Quick Controls.
+//
+// value: the item of this value is the current one. Set it instead of binding currentIndex to
+// indexOfValue(): that binding does not follow the model (indexOfValue reads the model the box has
+// at that moment), so when a service gives the list and the value in one change and the value is
+// read first, it finds nothing in the old list and the first item is shown (the first terminal
+// instead of the user's one). A value the model does not have shows none.
 T.ComboBox {
     id: control
+
+    // undefined: currentIndex is left as it is set
+    property var value
+
+    // The row of `value` in the model, read from the model itself: it follows the model and the
+    // value both, in whatever order they change
+    readonly property int valueIndex: {
+        void d.again
+        if (value === undefined)
+            return -1
+        // A JS array comes as a sequence, not an Array (Array.isArray is false)
+        const items = model
+        if (items && typeof items === "object" && typeof items.length === "number") {
+            for (let i = 0; i < items.length; ++i) {
+                if (items[i] && items[i][valueRole] === value)
+                    return i
+            }
+            return -1
+        }
+        return indexOfValue(value)
+    }
+
+    // The item of `value` again (after a choice that was not saved: the value stayed)
+    function showValue() {
+        if (value === undefined)
+            return
+        ++d.again
+        currentIndex = Qt.binding(() => control.valueIndex)
+    }
+
+    onValueChanged: showValue()
+    // A new model: the box puts its first item in place itself, after its signals; the value's one
+    // again once it is done (still before the frame is drawn)
+    onModelChanged: Qt.callLater(showValue)
+    onCountChanged: Qt.callLater(showValue)
+    Component.onCompleted: showValue()
+
+    QtObject {
+        id: d
+
+        property int again: 0
+    }
 
     textRole: "text"
     valueRole: "value"

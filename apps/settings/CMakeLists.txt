@@ -71,3 +71,44 @@ add_subdirectory(pages/network)
 add_subdirectory(pages/power)
 add_subdirectory(pages/notifications)
 add_subdirectory(pages/defaultapps)
+
+# The frame's components on their own (tests/components/tst_*.qml), offscreen, from the sources: Lumen's
+# module through a link named after it, the services' modules in the build tree (never a running
+# service: their sockets point nowhere)
+if(BUILD_TESTING)
+    find_program(MAIA_QMLTESTRUNNER qmltestrunner HINTS "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_BINS}")
+    if(MAIA_QMLTESTRUNNER)
+        set(settings_test_imports "${CMAKE_CURRENT_BINARY_DIR}/test-imports")
+        file(MAKE_DIRECTORY "${settings_test_imports}")
+        file(CREATE_LINK "${CMAKE_SOURCE_DIR}/Maia/frontends/Lumen" "${settings_test_imports}/LumenFrontend" SYMBOLIC)
+        add_test(NAME maia-settings-components
+            COMMAND "${MAIA_QMLTESTRUNNER}" -import "${settings_test_imports}" -import "${MAIA_QML_BUILD_DIR}"
+                    -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/components")
+        set_tests_properties(maia-settings-components PROPERTIES ENVIRONMENT
+            "QT_QPA_PLATFORM=offscreen;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-config;MAIA_APPS_SOCKET=/nonexistent/apps.sock;MAIA_NETWORK_SOCKET=/nonexistent/network.sock;MAIA_POWER_SOCKET=/nonexistent/power.sock")
+
+        # The pages (tests/pages/tst_*.qml) on the real services, from the sources: the frame's
+        # module (compiled into the program) as links to its files with a qmldir of their own
+        set(settings_kit "${settings_test_imports}/Maia/SettingsKit")
+        file(MAKE_DIRECTORY "${settings_kit}")
+        set(settings_kit_qmldir "module Maia.SettingsKit\n")
+        file(GLOB settings_kit_files RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/qml" "${CMAKE_CURRENT_SOURCE_DIR}/qml/*.qml")
+        foreach(file IN LISTS settings_kit_files)
+            file(CREATE_LINK "${CMAKE_CURRENT_SOURCE_DIR}/qml/${file}" "${settings_kit}/${file}" SYMBOLIC)
+            get_filename_component(type "${file}" NAME_WE)
+            if(type STREQUAL "SettingsApp")
+                string(APPEND settings_kit_qmldir "singleton ${type} 1.0 ${file}\n")
+            else()
+                string(APPEND settings_kit_qmldir "${type} 1.0 ${file}\n")
+            endif()
+        endforeach()
+        file(WRITE "${settings_kit}/qmldir" "${settings_kit_qmldir}")
+        get_target_property(apps_service maia-apps-service MAIA_CARGO_BINARY)
+        add_test(NAME maia-settings-pages
+            COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tests/with-apps-service.sh" "${apps_service}"
+                    "${MAIA_QMLTESTRUNNER}" -import "${settings_test_imports}" -import "${MAIA_QML_BUILD_DIR}"
+                    -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/pages")
+        set_tests_properties(maia-settings-pages PROPERTIES ENVIRONMENT
+            "QT_QPA_PLATFORM=offscreen;QML_XHR_ALLOW_FILE_READ=1;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-config;MAIA_NETWORK_SOCKET=/nonexistent/network.sock;MAIA_POWER_SOCKET=/nonexistent/power.sock")
+    endif()
+endif()

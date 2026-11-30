@@ -112,12 +112,17 @@ SettingsPage {
                                                      : qsTr("Opens for “Open in Terminal” and for programs that run in a terminal")
 
             ComboField {
+                id: terminalField
+
                 enabled: Apps.terminals.length > 1
                 model: Apps.terminals.map(t => ({ text: t.name, value: t.id }))
-                currentIndex: Math.max(0, indexOfValue(Apps.defaultTerminal))
+                value: Apps.defaultTerminal
                 onActivated: Apps.setDefaultTerminal(currentValue, error => {
-                    if (error.length > 0)
+                    if (error.length > 0) {
                         SettingsApp.toast(error)
+                        // Not saved: the terminal in force again
+                        terminalField.showValue()
+                    }
                 })
             }
         }
@@ -141,7 +146,7 @@ SettingsPage {
             // The current one first in the list when there is none yet: "Choose an app"
             model: (card.choice.current.length > 0 ? [] : [{ text: qsTr("Choose an app"), value: "" }])
                    .concat(card.choice.apps.map(a => ({ text: a.name, value: a.id })))
-            currentIndex: Math.max(0, indexOfValue(card.choice.current))
+            value: card.choice.current
             onActivated: {
                 if (currentValue.length > 0 && currentValue !== card.choice.current)
                     page.choose(card.kind, currentValue)
