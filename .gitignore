@@ -57,3 +57,8 @@ compile_commands.json
 
 # Kate swap files
 *.kate-swp
+
+# Cargo's build directory of a service or crate built on its own (cargo test in its directory;
+# the CMake build puts it in the build directory)
+Maia/services/*/service/target/
+Maia/services/shared/*/target/
