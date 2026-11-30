@@ -45,6 +45,11 @@ interface AppsListener {
   apps @0 (apps :List(App));
 }
 
+interface FavoritesListener {
+  # The favourites again, whole, in the user's order (after every change)
+  favorites @0 (apps :List(Text));
+}
+
 interface Subscription {
   cancel @0 ();             # the same as dropping it
 }
@@ -75,4 +80,14 @@ interface AppService {
   setDefaultTerminal @6 (app :Text) -> (result :Result);
   # The default terminal in a folder (its own option for it, and the folder as working directory)
   openTerminal @7 (folder :Text, activationToken :Text) -> (result :Result);
+
+  # The user's favourite applications: one list of desktop entry ids for every shell, in the
+  # user's order, kept by the service (~/.config/maia/<version>/maia-apps-service.json). An id of an
+  # application that is not installed (any more) stays in the list. Not what a shell pins to its
+  # own taskbar or dock: that is the shell's own layout.
+  # At once, then after every change, while the client keeps the subscription
+  watchFavorites @8 (listener :FavoritesListener) -> (subscription :Subscription);
+  # Before the favourite `before` ("" or not a favourite: at the end); already one: it moves there
+  addFavorite @9 (app :Text, before :Text) -> (result :Result);
+  removeFavorite @10 (app :Text) -> (result :Result);
 }

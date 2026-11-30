@@ -1,6 +1,7 @@
 # QML module Maia.Apps: Apps (what opens a type, opening files and URLs, launching with the
-# activation token of the click, the user's choice of a default) and AppsModel (the applications,
-# to choose from), over the AppService of the apps service. For the shells and the apps.
+# activation token of the click, the user's choice of a default), AppsModel (the applications, to
+# choose from, to search) and FavoritesModel (the user's favourites), over the AppService of the
+# apps service. For the shells and the apps.
 #
 # No user interface. An installed QML module (cmake/MaiaQmlModule.cmake); Cap'n Proto
 # (3rdparty/capnproto, static) runs in the connection's own thread.
@@ -24,6 +25,7 @@ qt_add_qml_module(MaiaApps
         AppCatalog.h AppCatalog.cpp
         Apps.h Apps.cpp
         AppsModel.h AppsModel.cpp
+        FavoritesModel.h FavoritesModel.cpp
 )
 
 # C++ code of the contract (shared with the Rust service); also links Maia::CapnProto
@@ -46,7 +48,8 @@ if(BUILD_TESTING)
     target_include_directories(tst_apps PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/capnp)
     kde_target_enable_exceptions(tst_apps PRIVATE)
     get_target_property(apps_service maia-apps-service MAIA_CARGO_BINARY)
-    target_compile_definitions(tst_apps PRIVATE MAIA_APPS_SERVICE="${apps_service}")
+    # MAIA_VERSION_DIR: where the service keeps its settings (~/.config/maia/<version>/)
+    target_compile_definitions(tst_apps PRIVATE MAIA_APPS_SERVICE="${apps_service}" MAIA_VERSION_DIR="${MAIA_VERSION}")
     add_dependencies(tst_apps maia-apps-service)
     add_test(NAME maia-apps-qml COMMAND tst_apps)
     set_tests_properties(maia-apps-qml PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

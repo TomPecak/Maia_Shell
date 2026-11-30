@@ -11,8 +11,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use maia_apps::favorites;
 use maia_apps::index::{self, Dirs};
-use maia_apps::rpc::{self, Hub, Service};
+use maia_apps::rpc::{self, Favorites, Hub, Service};
 use maia_apps::starter::Starter;
 use maia_mime::MimeDb;
 use tokio::signal::unix::{SignalKind, signal};
@@ -72,9 +73,16 @@ async fn accept(listener: tokio::net::UnixListener, bootstrap: capnp::capability
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // The type database and the applications first (a few ms, on a blocking thread)
     let dirs = Dirs::from_env();
-    let (mime, apps) = {
-        let dirs = dirs.clone();
-        tokio::task::spawn_blocking(move || (MimeDb::load(&dirs.data, dirs.languages.clone()), index::scan(&dirs))).await?
+    let settings = favorites::settings_dir(&dirs.config_home);
+    let (mime, apps, favorites) = {
+        let (dirs, settings) = (dirs.clone(), settings.clone());
+        tokio::task::spawn_blocking(move || {
+            let apps = index::scan(&dirs);
+            // The favourites of maia.conf are taken over by the applications' Exec= lines
+            let favorites = favorites::at_start(&settings, &apps);
+            (MimeDb::load(&dirs.data, dirs.languages.clone()), apps, favorites)
+        })
+        .await?
     };
     let count = apps.apps.len();
 
@@ -93,7 +101,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let local = tokio::task::LocalSet::new();
     let result = local
         .run_until(async {
-            let hub = Hub::new(dirs, Arc::new(mime), apps);
+            let favorites = Favorites { list: favorites, file: favorites::file(&settings) };
+            let hub = Hub::new(dirs, Arc::new(mime), apps, favorites);
             Hub::watch(&hub);
             let service = Service::client(hub, starter);
             let mut terminate = signal(SignalKind::terminate())?;

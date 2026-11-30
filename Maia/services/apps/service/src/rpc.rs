@@ -1,5 +1,6 @@
 //! The Cap'n Proto side of the service (contract ../contract/apps.capnp): AppService, the bootstrap
-//! capability of the service's socket, and the Hub that keeps the index and the listeners.
+//! capability of the service's socket, and the Hub that keeps the index, the favourites and the
+//! listeners.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -15,8 +16,9 @@ use notify::{RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 use tokio_util::compat::TokioAsyncReadCompatExt;
 
-use crate::apps_capnp::{app, app_service, apps_listener, result, subscription};
+use crate::apps_capnp::{app, app_service, apps_listener, favorites_listener, result, subscription};
 use crate::desktop::DesktopEntry;
+use crate::favorites;
 use crate::index::{self, Dirs, Index};
 use crate::launch;
 use crate::mimeapps;
@@ -64,18 +66,37 @@ fn write_result(mut b: result::Builder, outcome: &Result<(), String>) {
     }
 }
 
-/// The index, the type database and the listeners; on the event loop's thread
+/// The favourites, and where they are saved
+pub struct Favorites {
+    pub list: Vec<String>,
+    pub file: PathBuf,
+}
+
+/// The index, the type database, the favourites and the listeners; on the event loop's thread
 pub struct Hub {
     dirs: Dirs,
     mime: Arc<MimeDb>,
     index: RefCell<Arc<Index>>,
     listeners: RefCell<Vec<(u64, apps_listener::Client)>>,
+    favorites: RefCell<Favorites>,
+    // One change of the favourites at a time: each starts from the list the one before saved
+    favorites_changes: tokio::sync::Mutex<()>,
+    favorites_listeners: RefCell<Vec<(u64, favorites_listener::Client)>>,
     next_listener: Cell<u64>,
 }
 
 impl Hub {
-    pub fn new(dirs: Dirs, mime: Arc<MimeDb>, index: Index) -> Rc<Hub> {
-        Rc::new(Hub { dirs, mime, index: RefCell::new(Arc::new(index)), listeners: RefCell::new(Vec::new()), next_listener: Cell::new(1) })
+    pub fn new(dirs: Dirs, mime: Arc<MimeDb>, index: Index, favorites: Favorites) -> Rc<Hub> {
+        Rc::new(Hub {
+            dirs,
+            mime,
+            index: RefCell::new(Arc::new(index)),
+            listeners: RefCell::new(Vec::new()),
+            favorites: RefCell::new(favorites),
+            favorites_changes: tokio::sync::Mutex::new(()),
+            favorites_listeners: RefCell::new(Vec::new()),
+            next_listener: Cell::new(1),
+        })
     }
 
     pub fn index(&self) -> Arc<Index> {
@@ -158,9 +179,14 @@ impl Hub {
         }
     }
 
+    fn next_id(&self) -> u64 {
+        let id = self.next_listener.get();
+        self.next_listener.set(id + 1);
+        id
+    }
+
     fn add_listener(hub: &Rc<Hub>, listener: apps_listener::Client) -> u64 {
-        let id = hub.next_listener.get();
-        hub.next_listener.set(id + 1);
+        let id = hub.next_id();
         hub.listeners.borrow_mut().push((id, listener.clone()));
         let request = hub.apps_request(&listener);
         tokio::task::spawn_local(async move {
@@ -168,9 +194,65 @@ impl Hub {
         });
         id
     }
+
+    fn favorites_request(&self, listener: &favorites_listener::Client) -> capnp::capability::Request<favorites_listener::favorites_params::Owned, favorites_listener::favorites_results::Owned> {
+        let favorites = self.favorites.borrow();
+        let mut request = listener.favorites_request();
+        set_texts(request.get().init_apps(favorites.list.len() as u32), &favorites.list);
+        request
+    }
+
+    fn add_favorites_listener(hub: &Rc<Hub>, listener: favorites_listener::Client) -> u64 {
+        let id = hub.next_id();
+        hub.favorites_listeners.borrow_mut().push((id, listener.clone()));
+        let request = hub.favorites_request(&listener);
+        tokio::task::spawn_local(async move {
+            let _ = request.send().promise.await;
+        });
+        id
+    }
+
+    fn tell_favorites(hub: &Rc<Hub>) {
+        let listeners: Vec<(u64, favorites_listener::Client)> = hub.favorites_listeners.borrow().clone();
+        for (id, listener) in listeners {
+            let request = hub.favorites_request(&listener);
+            let weak = Rc::downgrade(hub);
+            tokio::task::spawn_local(async move {
+                if request.send().promise.await.is_err() {
+                    if let Some(hub) = weak.upgrade() {
+                        hub.favorites_listeners.borrow_mut().retain(|(i, _)| *i != id);
+                    }
+                }
+            });
+        }
+    }
+
+    /// A new list of favourites: saved (on a blocking thread), then told to every listener. Not
+    /// saved: the list stays as it was.
+    async fn change_favorites(hub: &Rc<Hub>, change: impl FnOnce(&[String]) -> Vec<String>) -> Result<(), String> {
+        let _turn = hub.favorites_changes.lock().await;
+        let (list, file) = {
+            let favorites = hub.favorites.borrow();
+            (change(&favorites.list), favorites.file.clone())
+        };
+        if list == hub.favorites.borrow().list {
+            return Ok(());
+        }
+        let saved = list.clone();
+        tokio::task::spawn_blocking(move || favorites::save(&file, &saved)).await.map_err(|e| e.to_string())??;
+        hub.favorites.borrow_mut().list = list;
+        Hub::tell_favorites(hub);
+        Ok(())
+    }
+
+    fn drop_listener(&self, id: u64) {
+        self.listeners.borrow_mut().retain(|(i, _)| *i != id);
+        self.favorites_listeners.borrow_mut().retain(|(i, _)| *i != id);
+    }
 }
 
-/// A watch of the applications; its end (cancel, drop, the client gone) removes the listener
+/// A watch of the applications or the favourites; its end (cancel, drop, the client gone) removes
+/// the listener
 struct Handle {
     hub: Weak<Hub>,
     id: u64,
@@ -179,7 +261,7 @@ struct Handle {
 impl Drop for Handle {
     fn drop(&mut self) {
         if let Some(hub) = self.hub.upgrade() {
-            hub.listeners.borrow_mut().retain(|(i, _)| *i != self.id);
+            hub.drop_listener(self.id);
         }
     }
 }
@@ -187,7 +269,7 @@ impl Drop for Handle {
 impl subscription::Server for Handle {
     async fn cancel(self: Rc<Self>, _: subscription::CancelParams, _: subscription::CancelResults) -> Result<(), capnp::Error> {
         if let Some(hub) = self.hub.upgrade() {
-            hub.listeners.borrow_mut().retain(|(i, _)| *i != self.id);
+            hub.drop_listener(self.id);
         }
         Ok(())
     }
@@ -399,6 +481,48 @@ impl app_service::Server for Service {
         }
         write_result(results.get().init_result(), &outcome);
         Ok(())
+    }
+
+    async fn watch_favorites(self: Rc<Self>, params: app_service::WatchFavoritesParams, mut results: app_service::WatchFavoritesResults) -> Result<(), capnp::Error> {
+        let id = Hub::add_favorites_listener(&self.hub, params.get()?.get_listener()?);
+        results.get().set_subscription(capnp_rpc::new_client(Handle { hub: Rc::downgrade(&self.hub), id }));
+        Ok(())
+    }
+
+    async fn add_favorite(self: Rc<Self>, params: app_service::AddFavoriteParams, mut results: app_service::AddFavoriteResults) -> Result<(), capnp::Error> {
+        let params = params.get()?;
+        let (app, before) = (text(params.get_app())?, text(params.get_before())?);
+        // Only an installed application becomes one (it may stay one after it is removed)
+        let outcome = match self.favorite_id(&app) {
+            Ok(()) if self.hub.index().get(&app).is_none() => Err(format!("“{app}” is not installed")),
+            Ok(()) => Hub::change_favorites(&self.hub, |list| favorites::insert(list, &app, &before)).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = &outcome {
+            eprintln!("maia-apps-service: favourite not added: {error}");
+        }
+        write_result(results.get().init_result(), &outcome);
+        Ok(())
+    }
+
+    async fn remove_favorite(self: Rc<Self>, params: app_service::RemoveFavoriteParams, mut results: app_service::RemoveFavoriteResults) -> Result<(), capnp::Error> {
+        let app = text(params.get()?.get_app())?;
+        let outcome = Hub::change_favorites(&self.hub, |list| favorites::remove(list, &app)).await;
+        if let Err(error) = &outcome {
+            eprintln!("maia-apps-service: favourite not removed: {error}");
+        }
+        write_result(results.get().init_result(), &outcome);
+        Ok(())
+    }
+}
+
+impl Service {
+    fn favorite_id(&self, app: &str) -> Result<(), String> {
+        if app.is_empty() || !app.ends_with(".desktop") {
+            Err(format!("“{app}” is not a desktop entry id"))
+        } else {
+            Ok(())
+        }
     }
 }
 

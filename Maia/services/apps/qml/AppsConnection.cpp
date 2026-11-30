@@ -107,6 +107,26 @@ private:
     AppsConnection *m_connection;
 };
 
+class FavoritesListenerImpl final : public C::FavoritesListener::Server
+{
+public:
+    explicit FavoritesListenerImpl(AppsConnection *connection)
+        : m_connection(connection)
+    {
+    }
+
+protected:
+    kj::Promise<void> favorites(FavoritesContext context) override
+    {
+        QStringList list = toList(context.getParams().getApps());
+        m_connection->toGui([c = m_connection, list = std::move(list)] { c->setFavorites(list); });
+        return kj::READY_NOW;
+    }
+
+private:
+    AppsConnection *m_connection;
+};
+
 AppsConnection::AppsConnection(const QString &socketPath, QObject *parent)
     : ServiceLink(socketPath, QStringLiteral("Maia.Apps"), parent)
     , m_catalog(AppCatalog::empty())
@@ -151,6 +171,14 @@ void AppsConnection::setCatalog(std::shared_ptr<const AppCatalog> catalog)
         return;
     m_catalog = std::move(catalog);
     Q_EMIT appsChanged();
+}
+
+void AppsConnection::setFavorites(const QStringList &favorites)
+{
+    if (favorites == m_favorites)
+        return;
+    m_favorites = favorites;
+    Q_EMIT favoritesChanged();
 }
 
 // --- Requests ---
@@ -268,6 +296,25 @@ void AppsConnection::open(const QStringList &uris, const QString &activationToke
     });
 }
 
+void AppsConnection::addFavorite(const QString &app, const QString &before, QObject *context, Done done)
+{
+    request(context, std::move(done), [this, app, before] {
+        auto request = m_service->addFavoriteRequest();
+        request.setApp(app.toUtf8().constData());
+        request.setBefore(before.toUtf8().constData());
+        return request.send().then([](auto response) { return errorOf(response.getResult()); });
+    });
+}
+
+void AppsConnection::removeFavorite(const QString &app, QObject *context, Done done)
+{
+    request(context, std::move(done), [this, app] {
+        auto request = m_service->removeFavoriteRequest();
+        request.setApp(app.toUtf8().constData());
+        return request.send().then([](auto response) { return errorOf(response.getResult()); });
+    });
+}
+
 // --- KJ thread ---
 
 void AppsConnection::connected(capnp::Capability::Client bootstrap, kj::TaskSet &tasks)
@@ -279,10 +326,17 @@ void AppsConnection::connected(capnp::Capability::Client bootstrap, kj::TaskSet 
     // Kept for the whole connection: releasing it would stop the listener
     m_subscription = watched.getSubscription();
     tasks.add(watched.ignoreResult());
+
+    auto watchFavorites = m_service->watchFavoritesRequest();
+    watchFavorites.setListener(kj::heap<FavoritesListenerImpl>(this));
+    auto favorites = watchFavorites.send();
+    m_favoritesSubscription = favorites.getSubscription();
+    tasks.add(favorites.ignoreResult());
 }
 
 void AppsConnection::disconnected()
 {
+    m_favoritesSubscription.reset();
     m_subscription.reset();
     m_service.reset();
 }

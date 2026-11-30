@@ -78,10 +78,12 @@ Q_SIGNALS:
     void filterChanged();
     void countChanged();
 
-private:
+protected:
     void rebuild();
-    // The rows for the filter: indices of the catalog
-    QList<int> rows(const AppCatalog &catalog) const;
+    // The rows for the filter: indices of the catalog (FavoritesModel: the favourites')
+    virtual QList<int> rows(const AppCatalog &catalog) const;
+
+private:
     void apply(const std::shared_ptr<const AppCatalog> &catalog, const QList<int> &next);
 
     QString m_filter;

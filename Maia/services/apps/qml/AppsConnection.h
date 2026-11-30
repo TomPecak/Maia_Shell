@@ -4,7 +4,8 @@
 // (instance()), shared by Apps and AppsModel.
 //
 // The applications come whole at the start of a connection and again after every change of the
-// desktop entries (apps()); they stay while the service is away. Requests are answered in the GUI
+// desktop entries (apps()), the user's favourites (desktop entry ids, in the user's order) likewise;
+// both stay while the service is away. Requests are answered in the GUI
 // thread by a callback; a `context` object that is gone by then drops the answer.
 //
 // Socket: $MAIA_APPS_SOCKET, or $XDG_RUNTIME_DIR/maia/apps-$WAYLAND_DISPLAY.sock
@@ -66,6 +67,8 @@ public:
     const AppData *find(const QString &id) const;
     // All of them as one snapshot, with their search keys; a new one after every change
     const std::shared_ptr<const AppCatalog> &catalog() const { return m_catalog; }
+    // The user's favourites, ids of installed applications or not (FavoritesModel: the installed)
+    const QStringList &favorites() const { return m_favorites; }
 
     // error "" when done; without a connection: an error at once
     using Done = std::function<void(const QString &error)>;
@@ -79,9 +82,13 @@ public:
     // The default terminal in a folder
     void openTerminal(const QString &folder, const QString &activationToken, QObject *context, Done done);
     void open(const QStringList &uris, const QString &activationToken, QObject *context, Done done);
+    // Before `before` ("": at the end); a favourite already: moved there
+    void addFavorite(const QString &app, const QString &before, QObject *context, Done done);
+    void removeFavorite(const QString &app, QObject *context, Done done);
 
 Q_SIGNALS:
     void appsChanged();
+    void favoritesChanged();
 
 protected:
     void connected(capnp::Capability::Client bootstrap, kj::TaskSet &tasks) override;
@@ -89,14 +96,18 @@ protected:
 
 private:
     friend class AppsListenerImpl;
+    friend class FavoritesListenerImpl;
     void setCatalog(std::shared_ptr<const AppCatalog> catalog);
+    void setFavorites(const QStringList &favorites);
     void request(QObject *context, Done done, std::function<kj::Promise<QString>()> send);
 
     std::shared_ptr<const AppCatalog> m_catalog;
+    QStringList m_favorites;
 
     // KJ thread
     std::optional<Contract::AppService::Client> m_service;
     std::optional<Contract::Subscription::Client> m_subscription;
+    std::optional<Contract::Subscription::Client> m_favoritesSubscription;
 };
 
 } // namespace MaiaApps

@@ -2,8 +2,9 @@
 //!
 //! The applications of the session and what opens what, for the shells and Maia's apps: the
 //! desktop entries (followed while the session runs), the defaults and associations of types
-//! (mimeapps.list, with the types' parents from shared-mime-info), and starting applications with
-//! files or URLs and the activation token of the click.
+//! (mimeapps.list, with the types' parents from shared-mime-info), the user's favourite
+//! applications (favorites.rs), and starting applications with files or URLs and the activation
+//! token of the click.
 //!
 //! ```text
 //!   file manager, shell ──Cap'n Proto: AppService──► rpc.rs ──► index.rs    the applications, what opens a type
@@ -33,6 +34,7 @@ pub mod session_capnp {
 }
 
 pub mod desktop;
+pub mod favorites;
 pub mod index;
 pub mod launch;
 pub mod mimeapps;

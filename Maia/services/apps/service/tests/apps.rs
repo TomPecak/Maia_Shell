@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use capnp_rpc::{RpcSystem, rpc_twoparty_capnp::Side, twoparty};
 use futures::AsyncReadExt;
-use maia_apps::apps_capnp::{app_service, apps_listener};
+use maia_apps::apps_capnp::{app_service, apps_listener, favorites_listener};
 use tokio_util::compat::TokioAsyncReadCompatExt;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -48,6 +48,11 @@ impl Sandbox {
 
     /// With a session at `session` (its socket): the session starts the applications
     fn start_with(name: &str, session: Option<&Path>) -> Sandbox {
+        Sandbox::start_prepared(name, session, |_| {})
+    }
+
+    /// `prepare` gets the root before the service starts (settings of an earlier start)
+    fn start_prepared(name: &str, session: Option<&Path>, prepare: impl FnOnce(&Path)) -> Sandbox {
         let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("apps-{name}"));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("config")).unwrap();
@@ -55,6 +60,7 @@ impl Sandbox {
         fake_app(&root, "editor.desktop", "Editor", "--edit %F", "text/plain;");
         fake_app(&root, "viewer.desktop", "Viewer", "%u", "image/png;text/plain;");
         fake_app(&root, "browser.desktop", "Browser", "%U", "x-scheme-handler/https;");
+        prepare(&root);
         let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"));
         let socket = runtime.join(format!("mas-test-{}-{name}.sock", std::process::id()));
         let mut command = Command::new(env!("CARGO_BIN_EXE_maia-apps-service"));
@@ -444,5 +450,80 @@ fn terminals_the_default_one_and_what_runs_in_it() {
         request.get().set_app("top.desktop");
         let reply = request.send().promise.await.unwrap();
         assert!(!reply.get().unwrap().get_result().unwrap().get_ok());
+    });
+}
+
+#[derive(Clone, Default)]
+struct FavoritesSeen(Rc<RefCell<Vec<Vec<String>>>>);
+
+impl favorites_listener::Server for FavoritesSeen {
+    async fn favorites(self: Rc<Self>, params: favorites_listener::FavoritesParams, _: favorites_listener::FavoritesResults) -> Result<(), capnp::Error> {
+        let ids = params.get()?.get_apps()?.iter().map(|a| a.unwrap().to_string().unwrap()).collect();
+        self.0.borrow_mut().push(ids);
+        Ok(())
+    }
+}
+
+impl FavoritesSeen {
+    async fn now(&self, expected: &[&str]) {
+        let started = Instant::now();
+        while self.0.borrow().last().map(|l| l.as_slice() != expected).unwrap_or(true) {
+            assert!(started.elapsed() < TIMEOUT, "favourites {:?}, not {expected:?}", self.0.borrow().last());
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+async fn add_favorite(apps: &app_service::Client, app: &str, before: &str) -> bool {
+    let mut request = apps.add_favorite_request();
+    request.get().set_app(app);
+    request.get().set_before(before);
+    request.send().promise.await.unwrap().get().unwrap().get_result().unwrap().get_ok()
+}
+
+#[test]
+fn favourites() {
+    let settings = |root: &Path| root.join("config/maia").join(maia_apps::favorites::MAIA_VERSION);
+    // The shells' favourites before the service: Exec= lines in maia.conf
+    let sandbox = Sandbox::start_prepared("favorites", None, |root| {
+        std::fs::create_dir_all(settings(root)).unwrap();
+        let bin = root.join("bin");
+        std::fs::write(
+            settings(root).join("maia.conf"),
+            format!("[General]\nFavoriteAppsList={}/viewer %u, gone-program, {}/editor --edit %F\n", bin.display(), bin.display()),
+        )
+        .unwrap();
+    });
+    local(async {
+        let apps = sandbox.connect().await;
+        let seen = FavoritesSeen::default();
+        let mut request = apps.watch_favorites_request();
+        request.get().set_listener(capnp_rpc::new_client(seen.clone()));
+        let _subscription = request.send().promise.await.unwrap();
+        // Taken over, by the applications' Exec= lines; the one of no application is left out
+        seen.now(&["viewer.desktop", "editor.desktop"]).await;
+
+        assert!(add_favorite(&apps, "browser.desktop", "editor.desktop").await);
+        seen.now(&["viewer.desktop", "browser.desktop", "editor.desktop"]).await;
+        // Already one: moved (to the end)
+        assert!(add_favorite(&apps, "viewer.desktop", "").await);
+        seen.now(&["browser.desktop", "editor.desktop", "viewer.desktop"]).await;
+        assert!(!add_favorite(&apps, "missing.desktop", "").await);
+        // Two at once: neither is lost (each change starts from the one before)
+        let (a, b) = futures::join!(add_favorite(&apps, "browser.desktop", ""), add_favorite(&apps, "editor.desktop", "browser.desktop"));
+        assert!(a && b);
+        seen.now(&["viewer.desktop", "editor.desktop", "browser.desktop"]).await;
+        assert!(add_favorite(&apps, "browser.desktop", "editor.desktop").await);
+        seen.now(&["viewer.desktop", "browser.desktop", "editor.desktop"]).await;
+
+        let mut request = apps.remove_favorite_request();
+        request.get().set_app("browser.desktop");
+        assert!(request.send().promise.await.unwrap().get().unwrap().get_result().unwrap().get_ok());
+        seen.now(&["viewer.desktop", "editor.desktop"]).await;
+
+        // Saved in the service's own file
+        let saved = std::fs::read_to_string(settings(&sandbox.root).join("maia-apps-service.json")).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(value["favorites"], serde_json::json!(["viewer.desktop", "editor.desktop"]));
     });
 }

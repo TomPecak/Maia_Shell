@@ -8,6 +8,7 @@
 #include "Apps.h"
 #include "AppsConnection.h"
 #include "AppsModel.h"
+#include "FavoritesModel.h"
 
 #include <QAbstractItemModelTester>
 #include <QDir>
@@ -33,6 +34,7 @@ private Q_SLOTS:
     void whatOpensAType();
     void launchingAndOpening();
     void aNewApplication();
+    void favourites();
     void folding();
     void searching();
     void searchResultsOnly();
@@ -235,6 +237,60 @@ void TestApps::aNewApplication()
     fakeApp("zebra.desktop", "Zebra", "%F", "image/png;");
     QTRY_COMPARE_WITH_TIMEOUT(model.count(), before + 1, 5000);
     QCOMPARE(model.get(model.count() - 1).value("name").toString(), QStringLiteral("Zebra"));
+}
+
+void TestApps::favourites()
+{
+    FavoritesModel favorites;
+    QAbstractItemModelTester tester(&favorites, QAbstractItemModelTester::FailureReportingMode::QtTest);
+    QSignalSpy resets(&favorites, &QAbstractItemModel::modelReset);
+    QCOMPARE(favorites.count(), 0);
+    auto ids = [&] {
+        QStringList out;
+        for (int row = 0; row < favorites.count(); ++row)
+            out.append(favorites.data(favorites.index(row), AppsModel::IdRole).toString());
+        return out;
+    };
+
+    favorites.add("viewer.desktop");
+    favorites.add("editor.desktop");
+    QTRY_COMPARE(ids(), (QStringList{"viewer.desktop", "editor.desktop"}));
+    // Before another one; one already there moves (a row moved, not the list built again)
+    favorites.add("zebra.desktop", "editor.desktop");
+    QTRY_COMPARE(ids(), (QStringList{"viewer.desktop", "zebra.desktop", "editor.desktop"}));
+    favorites.add("viewer.desktop");
+    QTRY_COMPARE(ids(), (QStringList{"zebra.desktop", "editor.desktop", "viewer.desktop"}));
+    QCOMPARE(resets.count(), 0);
+    // Another model of the same process sees the same list at once
+    FavoritesModel other;
+    QCOMPARE(other.count(), 3);
+
+    // Not installed: refused
+    QString error = "none yet";
+    AppsConnection::instance()->addFavorite("missing.desktop", {}, this, [&](const QString &e) { error = e; });
+    QTRY_VERIFY(error != QStringLiteral("none yet"));
+    QVERIFY(error.contains("not installed"));
+
+    // Uninstalled: no row, still a favourite (back when installed again)
+    const QString zebra = m_root->path() + "/data/applications/zebra.desktop";
+    QFile entry(zebra);
+    QVERIFY(entry.open(QIODevice::ReadOnly));
+    const QByteArray text = entry.readAll();
+    entry.close();
+    QVERIFY(QFile::remove(zebra));
+    QTRY_COMPARE_WITH_TIMEOUT(ids(), (QStringList{"editor.desktop", "viewer.desktop"}), 5000);
+    QVERIFY(favorites.ids().contains("zebra.desktop"));
+    QVERIFY(entry.open(QIODevice::WriteOnly));
+    entry.write(text);
+    entry.close();
+    QTRY_COMPARE_WITH_TIMEOUT(ids(), (QStringList{"zebra.desktop", "editor.desktop", "viewer.desktop"}), 5000);
+
+    for (const QString &id : favorites.ids())
+        favorites.remove(id);
+    QTRY_COMPARE(favorites.count(), 0);
+    QVERIFY(favorites.ids().isEmpty());
+    // Saved by the service, in its own file of the settings
+    QVERIFY(QFile::exists(m_root->path() + "/config/maia/" MAIA_VERSION_DIR "/maia-apps-service.json"));
 }
 
 void TestApps::folding()
