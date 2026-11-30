@@ -36,12 +36,12 @@ ColumnLayout {
     }
 
     function open(url) {
-        Shell.launch("xdg-open " + url)
+        Shell.openUrl(url, files.Window.window)
         files.opened(url)
     }
 
     function openFolder(url) {
-        Shell.launch("xdg-open " + url.substring(0, url.lastIndexOf("/")))
+        Shell.openUrl(url.substring(0, url.lastIndexOf("/")), files.Window.window)
         files.opened(url)
     }
 

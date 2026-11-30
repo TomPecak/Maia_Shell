@@ -25,6 +25,9 @@ struct Application {
 
 
 
+// The applications of the older frontends (Ubuntu 24.04, XPLuna: "appsListModel", their favourites
+// by Exec). Lumen and Maia use the apps service (Maia.Apps) instead; the desktop entries are read
+// here only when a frontend first asks for a row, so a shell of theirs never reads them.
 class DesktopApplicationModel : public QAbstractListModel {
     Q_OBJECT
 public:
@@ -44,7 +47,11 @@ public:
     Application getApplicationById(const QString &appId) const;
 
 private:
-    QList<Application> apps;
+    // Reads the desktop entries the first time (before that, nobody has seen a row)
+    const QList<Application> &applications() const;
+
+    mutable QList<Application> apps;
+    mutable bool loaded = false;
 };
 
 

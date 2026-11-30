@@ -77,15 +77,24 @@ QList<Application> getApplications() {
 }
 
 DesktopApplicationModel::DesktopApplicationModel(QObject *parent) : QAbstractListModel(parent) {
-    apps = getApplications();
+}
+
+const QList<Application> &DesktopApplicationModel::applications() const {
+    if (!loaded) {
+        loaded = true;
+        qInfo() << "[Backend] reading the desktop entries for appsListModel";
+        apps = getApplications();
+    }
+    return apps;
 }
 
 int DesktopApplicationModel::rowCount(const QModelIndex &parent) const {
     Q_UNUSED(parent);
-    return apps.size();
+    return applications().size();
 }
 
 QVariant DesktopApplicationModel::data(const QModelIndex &index, int role) const {
+    const QList<Application> &apps = applications();
     if (index.row() < 0 || index.row() >= apps.size()){
         return QVariant();
     }
@@ -116,7 +125,7 @@ QHash<int, QByteArray> DesktopApplicationModel::roleNames() const {
 }
 
 QString DesktopApplicationModel::getExecById(const QString &appId) const {
-    for (const Application& app : apps) {
+    for (const Application& app : applications()) {
         if (app.id == appId) {
             return app.exec;
         }
@@ -126,7 +135,7 @@ QString DesktopApplicationModel::getExecById(const QString &appId) const {
 
 Application DesktopApplicationModel::getApplicationById(const QString &appId) const
 {
-    for (const Application &app : apps) {
+    for (const Application &app : applications()) {
         if (app.id == appId) {
             return app;
         }

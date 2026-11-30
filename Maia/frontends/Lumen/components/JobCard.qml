@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Window
 
 import LumenFrontend
 
@@ -232,8 +233,8 @@ Card {
             Action {
                 visible: !card.running && !card.failed && card.destination.length > 0
                 label: qsTr("Open folder")
-                // Through the shell: a program it starts gets a clean environment (Backend.runCommand)
-                onClicked: Shell.launch("xdg-open " + (card.destination.indexOf("%") >= 0 ? card.destination : encodeURI(card.destination)))
+                // With the default for folders (the apps service; the session starts it)
+                onClicked: Shell.openUrl(card.destination, card.Window.window)
             }
         }
     }

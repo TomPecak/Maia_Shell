@@ -307,7 +307,7 @@ FlyoutWindow {
                 Layout.preferredHeight: 36
                 padding: 0
                 Accessible.name: qsTr("All settings")
-                onClicked: Shell.launch("maia-settings")
+                onClicked: Shell.launchApp("org.maia.settings.desktop", quickSettings)
                 contentItem: Item {
                     LIcon { anchors.centerIn: parent; size: 18; iconName: "configure-symbolic" }
                 }

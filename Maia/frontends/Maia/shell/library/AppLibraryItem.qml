@@ -1,5 +1,4 @@
 import QtQuick
-import org.kde.kirigami as Kirigami
 
 import MaiaFrontend
 
@@ -38,19 +37,24 @@ Item {
         }
     }
 
-    Kirigami.Icon {
+    // Through Maia's icon provider (image://icontheme): rendered in the GUI thread a few at a time
+    // between frames and kept, so a row of new icons never holds the scrolling back (a
+    // Kirigami.Icon renders its icon at once, when it is created: seven per row of the grid)
+    Image {
         id: icon
 
         anchors.horizontalCenter: parent.horizontalCenter
         y: 12
         width: 60
         height: 60
-        source: item.iconName
-        fallback: "application-x-executable"
+        sourceSize: Qt.size(60, 60)
+        source: "image://icontheme/" + (item.iconName.length > 0 ? item.iconName : "application-x-executable")
+        asynchronous: true
         scale: mouseArea.pressed ? 0.9 : mouseArea.containsMouse ? 1.06 : 1
 
+        // Not a ScaleAnimator: an Animator drops a frame when it starts, at every hover
         Behavior on scale {
-            ScaleAnimator { duration: 160; easing.type: Easing.OutCubic }
+            NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
         }
     }
 

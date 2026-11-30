@@ -10,8 +10,9 @@ import Maia.Apps
 //
 // Pages: "home" (pinned applications and recommended files), "all" (all applications,
 // alphabetically) and search results (shown while the search field is not empty).
-// The applications come from the Maia backend (appsListModel), the pinned ones from the apps
-// service (Maia.Apps); the recommended files and the power actions are mock-ups.
+// Every application comes from the apps service (Maia.Apps: AppsModel for the lists, the pinned
+// ones by their desktop entry ids) and starts through it (Shell.launchApp: the session starts it,
+// with the click's activation token). The recommended files are a mock-up.
 FlyoutWindow {
     id: startMenu
 
@@ -20,7 +21,6 @@ FlyoutWindow {
     cardHeight: 640
     edges: LayerShell.Window.AnchorBottom
 
-    readonly property bool hasAppsModel: typeof appsListModel !== "undefined" && appsListModel !== null
     readonly property bool searching: searchField.text.length > 0
     property string page: "home"
 
@@ -33,13 +33,20 @@ FlyoutWindow {
         }
     }
 
-    Component.onCompleted: {
-        // All applications sorted by name (NameRole of the backend model)
-        if (hasAppsModel) {
-            appsListModel.sortCaseSensitivity = Qt.CaseInsensitive
-            appsListModel.sortRole = Qt.UserRole + 1
-            appsListModel.sort(0)
-        }
+    // All applications, by name; kept while the menu is closed, so its list keeps its rows
+    AppsModel {
+        id: allApps
+    }
+
+    // The matches of the search, best first (name, generic name, keywords); none without a text.
+    // A key typed changes only the rows that change (the list keeps its delegates and icons).
+    AppsModel {
+        id: searchResults
+
+        filter: searchField.text
+        onlyMatches: true
+        // The best match is selected: Enter starts it
+        onFilterChanged: resultsView.currentIndex = count > 0 ? 0 : -1
     }
 
     // Pinned applications: desktop entry ids (each with its alternatives, the first installed one
@@ -93,12 +100,6 @@ FlyoutWindow {
             Layout.bottomMargin: Theme.spacingL
             placeholderText: qsTr("Search for apps, settings and documents")
 
-            onTextChanged: {
-                if (startMenu.hasAppsModel)
-                    appsListModel.setFilterFixedString(text)
-                resultsView.currentIndex = 0
-            }
-
             Keys.onDownPressed: resultsView.incrementCurrentIndex()
             Keys.onUpPressed: resultsView.decrementCurrentIndex()
             Keys.onReturnPressed: resultsView.launchCurrent()
@@ -122,14 +123,14 @@ FlyoutWindow {
                 height: pages.height
                 spacing: Theme.spacingS
                 x: startMenu.page === "home" ? 0 : -pages.width * 0.25
-                // The page stays visible until it has faded out (the opacity Animator updates
-                // the property only at its end)
+                // The page stays visible until it has faded out. NumberAnimations, not Animators:
+                // an Animator drops a frame when it starts (FlyoutWindow.qml), at every switch.
                 readonly property bool shown: !startMenu.searching && startMenu.page === "home"
                 opacity: shown ? 1 : 0
                 visible: shown || opacity > 0
 
-                Behavior on x { XAnimator { duration: Theme.durationNormal; easing.type: Theme.easingEnter } }
-                Behavior on opacity { OpacityAnimator { duration: Theme.durationFast } }
+                Behavior on x { NumberAnimation { duration: Theme.durationNormal; easing.type: Theme.easingEnter } }
+                Behavior on opacity { NumberAnimation { duration: Theme.durationFast } }
 
                 SectionHeader {
                     title: qsTr("Pinned")
@@ -150,15 +151,7 @@ FlyoutWindow {
 
                             text: modelData.name
                             iconSource: Theme.iconUrl(modelData.icon)
-                            // Through the apps service: the session starts it, with the click's token
-                            onClicked: {
-                                const app = modelData
-                                Apps.launch(app.id, [], startMenu, error => {
-                                    if (error.length > 0)
-                                        console.warn("[StartMenu] " + app.id + ": " + error)
-                                })
-                                Shell.closeFlyouts()
-                            }
+                            onClicked: Shell.launchApp(modelData.id, startMenu)
                         }
                     }
                 }
@@ -204,8 +197,8 @@ FlyoutWindow {
                 opacity: shown ? 1 : 0
                 visible: shown || opacity > 0
 
-                Behavior on x { XAnimator { duration: Theme.durationNormal; easing.type: Theme.easingEnter } }
-                Behavior on opacity { OpacityAnimator { duration: Theme.durationFast } }
+                Behavior on x { NumberAnimation { duration: Theme.durationNormal; easing.type: Theme.easingEnter } }
+                Behavior on opacity { NumberAnimation { duration: Theme.durationFast } }
 
                 SectionHeader {
                     title: qsTr("All apps")
@@ -216,7 +209,7 @@ FlyoutWindow {
                 AppListView {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    model: startMenu.hasAppsModel && !startMenu.searching ? appsListModel : null
+                    model: allApps
                 }
             }
 
@@ -228,7 +221,7 @@ FlyoutWindow {
                 opacity: startMenu.searching ? 1 : 0
                 visible: startMenu.searching || opacity > 0
 
-                Behavior on opacity { OpacityAnimator { duration: Theme.durationFast } }
+                Behavior on opacity { NumberAnimation { duration: Theme.durationFast } }
 
                 SectionHeader {
                     title: resultsView.count > 0 ? qsTr("Best matches") : qsTr("No results")
@@ -239,7 +232,7 @@ FlyoutWindow {
 
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    model: startMenu.hasAppsModel && startMenu.searching ? appsListModel : null
+                    model: searchResults
                     highlightCurrent: true
                 }
             }
@@ -396,7 +389,7 @@ FlyoutWindow {
         }
     }
 
-    // List of applications from the backend model (roles: name, exec, icon)
+    // List of applications of an AppsModel (roles: id, name, icon)
     component AppListView: ListView {
         id: list
 
@@ -404,7 +397,7 @@ FlyoutWindow {
 
         function launchCurrent() {
             if (currentItem)
-                Shell.launch(currentItem.appExec)
+                Shell.launchApp(currentItem.appId, startMenu)
         }
 
         leftMargin: Theme.spacingXL
@@ -413,17 +406,21 @@ FlyoutWindow {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         keyNavigationEnabled: false
+        // Scrolling hands the rows that leave to the ones that come (no delegate built per row),
+        // and a screen of rows below is ready before it is scrolled to
+        reuseItems: true
+        cacheBuffer: Math.max(0, height)
 
         // Roles are read through 'model', the 'icon' role would clash with AbstractButton.icon
         delegate: ListButton {
             required property var model
-            readonly property string appExec: model.exec
+            readonly property string appId: model.id
 
             width: list.width - list.leftMargin - list.rightMargin
             text: model.name
-            iconSource: "image://backend_app_icon/" + model.icon
+            iconSource: Theme.iconUrl(model.icon)
             highlighted: list.highlightCurrent && ListView.isCurrentItem
-            onClicked: Shell.launch(appExec)
+            onClicked: Shell.launchApp(appId, startMenu)
         }
 
         // Thin scroll indicator on the right
@@ -438,7 +435,7 @@ FlyoutWindow {
             visible: list.visibleArea.heightRatio < 1
             opacity: list.moving ? 0.8 : 0.3
 
-            Behavior on opacity { OpacityAnimator { duration: Theme.durationNormal } }
+            Behavior on opacity { NumberAnimation { duration: Theme.durationNormal } }
         }
     }
 

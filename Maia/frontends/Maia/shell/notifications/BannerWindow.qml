@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import org.kde.layershell 1.0 as LayerShell
 
+import Maia.Apps
 import Maia.Backend as Maia
 import Maia.Notifications.Center
 import Maia.Sounds
@@ -43,10 +44,12 @@ Window {
 
     readonly property bool wantsKeyboard: current !== null && current.wantsKeyboard
 
+    // With the default application of its type (the apps service; the session starts it)
     function open(url) {
-        // Never through a shell; no spaces, as the command is split on them
-        if (typeof backend !== "undefined" && backend)
-            backend.runCommand("xdg-open " + url.replace(/ /g, "%20"))
+        Apps.open([url], bannerWindow, error => {
+            if (error.length > 0)
+                console.warn("[Banner] " + url + ": " + error)
+        })
     }
 
     width: Math.min(Screen.width, bannerWidth + 2 * place.shadowMargin + place.dockRoom)

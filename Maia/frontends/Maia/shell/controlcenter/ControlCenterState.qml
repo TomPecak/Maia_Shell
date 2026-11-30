@@ -1,6 +1,7 @@
 import QtQuick
 import QtCore
 
+import Maia.Apps
 import Maia.Network as Network
 import Maia.Notifications.Center
 import Maia.Power
@@ -152,7 +153,17 @@ QtObject {
         return Qt.resolvedUrl("../../assets/icons/" + name + ".svg")
     }
 
-    // Starts a program of the session (Maia Settings and the like)
+    // Starts an application by its desktop entry id, through the apps service (the session starts
+    // it, with the activation token of `window`)
+    function launchApp(appId, window) {
+        Apps.launch(appId, [], window || null, error => {
+            if (error.length > 0)
+                console.warn("[ControlCenter] " + appId + ": " + error)
+        })
+    }
+
+    // Runs a command line through the Maia backend: Maia's own programs with options
+    // ("maia-settings --page network"). Applications go through launchApp().
     function launch(command) {
         if (typeof backend !== "undefined" && backend)
             backend.runCommand(command)

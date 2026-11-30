@@ -27,7 +27,8 @@ SubtleButton {
             asynchronous: true
 
             scale: control.pressed ? 0.85 : 1.0
-            Behavior on scale { ScaleAnimator { duration: Theme.durationFast; easing.type: Theme.easingEnter } }
+            // Not a ScaleAnimator: an Animator drops a frame when it starts (FlyoutWindow.qml)
+            Behavior on scale { NumberAnimation { duration: Theme.durationFast; easing.type: Theme.easingEnter } }
         }
 
         LText {

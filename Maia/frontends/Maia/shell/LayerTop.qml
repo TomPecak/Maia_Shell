@@ -1,6 +1,7 @@
 import QtQuick
 import org.kde.layershell 1.0 as LayerShell
 
+import Maia.Apps
 import Maia.Backend as Maia
 import Maia.Notifications.Center
 import Maia.Tray
@@ -419,7 +420,11 @@ Window{
         dockStrip: root.stripThickness
 
         onCloseRequested: root.notificationCenterOpen = false
-        onOpenUrlRequested: url => controlCenterState.launch("xdg-open " + url.replace(/ /g, "%20"))
+        // With the default application of its type (the apps service; the session starts it)
+        onOpenUrlRequested: url => Apps.open([url], notificationCenter.Window.window, error => {
+            if (error.length > 0)
+                console.warn("[NotificationCenter] " + url + ": " + error)
+        })
         onDismissed: {
             if (!dock.libraryOpen && !root.sessionOpen && !root.controlCenterOpen)
                 dock.returnFocus()

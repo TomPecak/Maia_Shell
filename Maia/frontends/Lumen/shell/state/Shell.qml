@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 
+import Maia.Apps
 import Maia.Network as Network
 import Maia.Power as PowerModule
 
@@ -125,11 +126,35 @@ QtObject {
 
     // --- Applications ---
 
-    // Starts an application through the Maia backend and closes the open flyout.
-    // The File Explorer is Maia Files, a program of its own (maia-files-app, apps/files).
-    function launch(exec) {
-        if (exec && typeof backend !== "undefined" && backend)
-            backend.runCommand(exec)
+    // Starts an application, by its desktop entry id ("org.kde.kate.desktop"), and closes the open
+    // flyout. Through the apps service: the session starts it, in the session's environment, with
+    // the activation token of `window` (the window of the click: the application may come to the
+    // front), and ends it gracefully at logout.
+    function launchApp(appId, window) {
+        if (!appId)
+            return
+        Apps.launch(appId, [], window || null, error => {
+            if (error.length > 0)
+                console.warn("[Lumen] " + appId + ": " + error)
+        })
+        closeFlyouts()
+    }
+
+    // Opens a file, a folder or a URL with the default application of its type (the apps service)
+    function openUrl(url, window) {
+        if (!url)
+            return
+        Apps.open([url], window || null, error => {
+            if (error.length > 0)
+                console.warn("[Lumen] " + url + ": " + error)
+        })
+    }
+
+    // Runs a command line through the Maia backend and closes the open flyout: Maia's own programs
+    // with options ("maia-settings --page power"). Applications go through launchApp().
+    function launch(command) {
+        if (command && typeof backend !== "undefined" && backend)
+            backend.runCommand(command)
         closeFlyouts()
     }
 

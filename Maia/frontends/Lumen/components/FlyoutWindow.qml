@@ -17,9 +17,10 @@ import LumenFrontend
 // (decelerating) and closes faster (accelerating); it closes on Escape and when it loses
 // the keyboard focus (click into another window).
 //
-// The slide and fade run as Animators on the render thread, in sync with the frames of the
-// window. While an Animator runs, the animated properties keep their old values on the GUI
-// side, so the visibility of the window is controlled explicitly at the end of the animations.
+// The slide and fade are NumberAnimations, not Animators: an Animator waits for a sync with the
+// render thread before its first frame and so drops a frame at every start (measured in headless
+// Wayfire on the GPU: the first frame of the opening took 54 ms with Animators, 20 ms without).
+// The visibility of the window is controlled explicitly at the end of the animations.
 //
 // The window keeps a fixed size (windowCardHeight), the card inside may be smaller and
 // change its height with an animation (cardHeight), without resizing the Wayland surface.
@@ -89,20 +90,23 @@ Window {
     ParallelAnimation {
         id: openAnimation
 
-        OpacityAnimator {
+        NumberAnimation {
             target: motion
+            property: "opacity"
             to: 1
             duration: Theme.durationSlow
             easing.type: Theme.easingEnter
         }
-        XAnimator {
+        NumberAnimation {
             target: motion
+            property: "x"
             to: 0
             duration: Theme.durationSlow
             easing.type: Theme.easingEnter
         }
-        YAnimator {
+        NumberAnimation {
             target: motion
+            property: "y"
             to: 0
             duration: Theme.durationSlow
             easing.type: Theme.easingEnter
@@ -117,20 +121,23 @@ Window {
     ParallelAnimation {
         id: closeAnimation
 
-        OpacityAnimator {
+        NumberAnimation {
             target: motion
+            property: "opacity"
             to: 0
             duration: Theme.durationFast
             easing.type: Theme.easingExit
         }
-        XAnimator {
+        NumberAnimation {
             target: motion
+            property: "x"
             to: flyout.enterOffsetX
             duration: Theme.durationFast
             easing.type: Theme.easingExit
         }
-        YAnimator {
+        NumberAnimation {
             target: motion
+            property: "y"
             to: flyout.enterOffsetY
             duration: Theme.durationFast
             easing.type: Theme.easingExit

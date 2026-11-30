@@ -7,6 +7,7 @@ import QtQuick.Templates as T
 
 import org.kde.kirigami as Kirigami
 
+import Maia.Apps
 import Maia.Backend as Maia
 import MaiaFrontend
 
@@ -25,6 +26,9 @@ import MaiaFrontend
 // Closes by a click outside of the panel, Escape (the first press clears the search), the dock
 // button, or by launching an application. While it is open the rest of the desktop is dimmed; the
 // dock stays above the dimming and usable.
+//
+// The applications come from the apps service (Maia.Apps: AppsModel, its search ranked in C++) and
+// start through it (the session starts them, with the click's activation token).
 //
 // Fills the whole window; the input region of the window covers it only while it is shown.
 Item {
@@ -60,9 +64,8 @@ Item {
 
     readonly property bool searching: searchField.text.length > 0
 
-    // Shown from opening until the closing animation has finished. Animators write their
-    // properties only when they finish, so the visibility cannot follow the opacity (see
-    // MenuPanel.qml of the desktop menu).
+    // Shown from opening until the closing animation has finished (set at the end of the
+    // animations, not bound to an opacity).
     property bool shown: false
 
     visible: shown
@@ -75,26 +78,29 @@ Item {
 
     // --- Applications ---
 
-    // All applications, { name, exec, icon }, read once from the backend model
-    property var applications: []
-    // What the grid shows: all applications, or the matches of the search, best first
-    readonly property var results: searching ? d.search(searchField.text) : applications
+    // What the grid shows: all applications by name, or the matches of the search, best first
+    // (the name, a word of it, the generic name, keywords; diacritics aside). One model for both:
+    // a key typed moves, inserts and removes only the icons that change, the others stay.
+    AppsModel {
+        id: apps
 
-    onResultsChanged: {
-        // While searching the best match is selected, Enter launches it
-        grid.currentIndex = searching && results.length > 0 ? 0 : -1
-        grid.positionViewAtBeginning()
+        filter: searchField.text
+        onFilterChanged: {
+            // While searching the best match is selected, Enter launches it
+            grid.currentIndex = library.searching && count > 0 ? 0 : -1
+            grid.positionViewAtBeginning()
+        }
     }
 
-    Component.onCompleted: d.loadApplications()
-
-    // Launches an application and closes the panel
+    // Launches an application ({ id, name }) and closes the panel
     function launch(application) {
-        if (!application)
+        if (!application || !application.id)
             return
-        console.log("[AppLibrary] launching", application.name, "(" + application.exec + ")")
-        if (typeof backend !== "undefined" && backend)
-            backend.runCommand(application.exec)
+        console.log("[AppLibrary] launching", application.name, "(" + application.id + ")")
+        Apps.launch(application.id, [], library.Window.window, error => {
+            if (error.length > 0)
+                console.warn("[AppLibrary] " + application.id + ": " + error)
+        })
         d.launching = true
         closeRequested()
     }
@@ -224,24 +230,28 @@ Item {
 
                     cellWidth: library.cellWidth
                     cellHeight: library.cellHeight
-                    model: library.results
+                    model: apps
                     currentIndex: -1
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
                     keyNavigationEnabled: false
                     highlightFollowsCurrentItem: false
+                    // Scrolling hands the icons that leave to the ones that come (no delegate built
+                    // per icon), and a screen of rows below is ready before it is scrolled to
+                    reuseItems: true
+                    cacheBuffer: Math.max(0, height)
 
                     delegate: AppLibraryItem {
-                        required property var modelData
+                        required property var model
                         required property int index
 
                         width: grid.cellWidth
                         height: grid.cellHeight
-                        name: modelData.name
-                        iconName: modelData.icon
+                        name: model.name
+                        iconName: model.icon
                         selected: index === grid.currentIndex
 
-                        onClicked: library.launch(modelData)
+                        onClicked: library.launch({ id: model.id, name: model.name })
                     }
 
                     Controls.ScrollBar.vertical: Controls.ScrollBar {
@@ -261,7 +271,7 @@ Item {
                     anchors.centerIn: grid
                     width: grid.width - 2 * library.padding
                     spacing: 6
-                    visible: library.searching && library.results.length === 0
+                    visible: library.searching && apps.count === 0
 
                     Text {
                         width: parent.width
@@ -288,10 +298,10 @@ Item {
     //
     // Opening and closing are one number, d.progress (0: the dock button, 1: the open panel):
     // place, size, corner radius and color of the surface, the scale and opacity of the content
-    // and the shadow all follow it, so they always move together. It is a NumberAnimation (GUI
-    // thread): the size and corner radius of the surface are not properties Animators can drive,
-    // and a uniformly scaled panel keeps its proportions and scales its corners, so it could never
-    // end as the square button. The dimming and the dissolve after a launch are Animators.
+    // and the shadow all follow it, so they always move together. All are NumberAnimations: the
+    // size and corner radius of the surface are not properties Animators can drive, and an
+    // Animator drops a frame when it starts (it waits for a sync with the render thread; measured
+    // in headless Wayfire on the GPU).
 
     // Opening: the panel grows out of the button with a soft spring, the desktop dims
     ParallelAnimation {
@@ -305,7 +315,7 @@ Item {
             easing.type: Easing.OutBack
             easing.overshoot: 0.9
         }
-        OpacityAnimator { target: scrim; to: 1; duration: 250; easing.type: Easing.OutCubic }
+        NumberAnimation { target: scrim; property: "opacity"; to: 1; duration: 250; easing.type: Easing.OutCubic }
     }
 
     // Closing: the panel shrinks back into the button, the content fades out on the way and the
@@ -322,7 +332,7 @@ Item {
             duration: 340
             easing.type: Easing.InOutCubic
         }
-        OpacityAnimator { target: scrim; to: 0; duration: 240; easing.type: Easing.OutCubic }
+        NumberAnimation { target: scrim; property: "opacity"; to: 0; duration: 240; easing.type: Easing.OutCubic }
     }
 
     // Closing after a launch: the panel does not go back to the dock (the application opens
@@ -332,9 +342,9 @@ Item {
 
         onFinished: library.shown = library.open
 
-        OpacityAnimator { target: scrim; to: 0; duration: 220; easing.type: Easing.OutCubic }
-        OpacityAnimator { target: sheet; to: 0; duration: 180; easing.type: Easing.OutCubic }
-        ScaleAnimator { target: sheet; to: 1.04; duration: 220; easing.type: Easing.OutCubic }
+        NumberAnimation { target: scrim; property: "opacity"; to: 0; duration: 220; easing.type: Easing.OutCubic }
+        NumberAnimation { target: sheet; property: "opacity"; to: 0; duration: 180; easing.type: Easing.OutCubic }
+        NumberAnimation { target: sheet; property: "scale"; to: 1.04; duration: 220; easing.type: Easing.OutCubic }
     }
 
     // --- Private ---
@@ -407,61 +417,11 @@ Item {
             }
         }
 
-        function loadApplications() {
-            if (typeof appsListModel === "undefined" || !appsListModel)
-                return
-            const nameRole = Qt.UserRole + 1
-            const execRole = Qt.UserRole + 2
-            const iconRole = Qt.UserRole + 3
-            const list = []
-            for (let row = 0; row < appsListModel.rowCount(); ++row) {
-                const index = appsListModel.index(row, 0)
-                const name = appsListModel.data(index, nameRole)
-                const exec = appsListModel.data(index, execRole)
-                if (!name || !exec)
-                    continue
-                list.push({ name: name, exec: exec, icon: appsListModel.data(index, iconRole) || "" })
-            }
-            list.sort((a, b) => a.name.localeCompare(b.name))
-            library.applications = list
-            console.log("[AppLibrary]", list.length, "applications")
-        }
-
-        // Matches of the search, best first: the name starts with the text, then a word of the
-        // name does, then the name contains it, then the program does (e.g. "konsole"). Among
-        // equal matches the shorter name first (the text covers more of it: "kon" -> "Konsola"
-        // before "Konfiguracja wyglądu LXQt"), then alphabetical order.
-        function search(text) {
-            const query = text.trim().toLowerCase()
-            if (query.length === 0)
-                return library.applications
-            const matches = []
-            for (const application of library.applications) {
-                const name = application.name.toLowerCase()
-                const program = application.exec.split(" ")[0].split("/").pop().toLowerCase()
-                let rank = -1
-                if (name.startsWith(query))
-                    rank = 0
-                else if (name.split(/[\s\-_.]+/).some(word => word.startsWith(query)))
-                    rank = 1
-                else if (name.includes(query))
-                    rank = 2
-                else if (program.includes(query))
-                    rank = 3
-                if (rank >= 0)
-                    matches.push({ rank: rank, application: application })
-            }
-            matches.sort((a, b) => a.rank - b.rank
-                                   || a.application.name.length - b.application.name.length
-                                   || a.application.name.localeCompare(b.application.name))
-            return matches.map(match => match.application)
-        }
-
         // Keyboard: typing goes to the search field. The arrows move the selection; while the
         // field holds text, left and right edit the text instead. Enter launches the selection,
         // Escape clears the search, then closes the panel.
         function handleKey(event) {
-            const count = library.results.length
+            const count = apps.count
             const columns = library.columns
             const browsing = !library.searching
             let next = grid.currentIndex
@@ -475,7 +435,7 @@ Item {
                 return
             case Qt.Key_Return:
             case Qt.Key_Enter:
-                library.launch(library.results[Math.max(0, grid.currentIndex)])
+                library.launch(apps.get(Math.max(0, grid.currentIndex)))
                 event.accepted = true
                 return
             case Qt.Key_Down:

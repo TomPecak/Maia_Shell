@@ -242,7 +242,10 @@ Item {
                 title: qsTr("Settings")
                 icon: center.controlCenter.icon("configure-symbolic")
                 checkable: false
-                onClicked: d.openSettings("maia-settings")
+                onClicked: {
+                    center.controlCenter.launchApp("org.maia.settings.desktop", center.Window.window)
+                    center.closeRequested()
+                }
             }
 
             DoNotDisturbTile {

@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import org.kde.layershell 1.0 as LayerShell
 
+import Maia.Apps
 import Maia.Backend as Maia
 import Maia.Notifications.Center
 import Maia.Windows as Windows
@@ -126,8 +127,11 @@ Window {
                     onCancelRequested: NotificationCenter.cancelJob(slot.model.jobId)
                     onDismissed: NotificationCenter.dismissJob(slot.model.jobId)
                     onOpenFolderRequested: url => {
-                        if (typeof backend !== "undefined" && backend)
-                            backend.runCommand("xdg-open " + url)
+                        // With the default for folders (the apps service; the session starts it)
+                        Apps.open([url], pillWindow, error => {
+                            if (error.length > 0)
+                                console.warn("[JobPill] " + url + ": " + error)
+                        })
                         live.hide(slot.model.jobId)
                     }
                     onMoreRequested: ShellState.notificationCenterRequested()
