@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
-import Maia.Backend
+import Maia.Apps
 import XPLunaFrontend
 
 Image{
@@ -30,8 +30,22 @@ Image{
         }
     }
 
-    MFavoritesAppsModel{
-    id: favoriteAppsModel
+    // The user's favourites (the apps service, every shell's): the list on the left
+    FavoritesModel {
+        id: favoriteAppsModel
+    }
+
+    // Every application, the matches of the search best first (the apps service)
+    AppsModel {
+        id: appsModel
+
+        filter: searchField.text
+    }
+
+    // The session starts it, with the click's activation token
+    function launch(appId) {
+        root.requestHide()
+        Apps.launch(appId, [], root.Window.window)
     }
 
     FontLoader {
@@ -67,10 +81,11 @@ Image{
                     width: parent.width
                     height: 36
 
-                    required property string appName
-                    required property string appIcon
-                    required property string appExec
-                    required property string appId
+                    // Roles through 'model' (a role 'id' cannot be a property's name)
+                    required property var model
+                    readonly property string appName: model.name
+                    readonly property string appIcon: model.icon
+                    readonly property string appId: model.id
 
                     color: recentAppsDelegateMouseArea.containsMouse ? "#316ac5" : "#FFFFFF"
 
@@ -79,7 +94,9 @@ Image{
                         anchors.left: parent.left
                         anchors.leftMargin: 2
                         anchors.verticalCenter: parent.verticalCenter
-                        source: "image://backend_app_icon/" + recentAppsDelegate.appIcon
+                        source: "image://icontheme/" + recentAppsDelegate.appIcon
+                        sourceSize: Qt.size(32, 32)
+                        asynchronous: true
                         width: 32
                         height: 32
                         fillMode: Image.PreserveAspectFit
@@ -121,9 +138,7 @@ Image{
                                            recentAppsContextMenu.focus = true
                                            recentAppsContextMenu.popup(mouse.x + 1, mouse.y)
                                        } else {
-                                           root.requestHide()
-                                           console.log("qml: try run app: id = " + appId + " exec = " + appExec);
-                                           backend.runCommand(appExec)
+                                           root.launch(recentAppsDelegate.appId)
                                        }
                                    }
                     }
@@ -139,8 +154,7 @@ Image{
                             fontWeight: Font.Bold
                             onTriggered: {
                                 recentAppsContextMenu.close()
-                                root.requestHide()
-                                backend.runCommand(exec)
+                                root.launch(recentAppsDelegate.appId)
                             }
                         }
                         XPMenuItem {
@@ -168,7 +182,7 @@ Image{
                         XPMenuItem {
                             text: "Remove from This List"
                             onTriggered: {
-                                favoriteAppsModel.removeFavorite(appId);
+                                favoriteAppsModel.remove(recentAppsDelegate.appId)
                             }
                         }
                         XPMenuItem {
@@ -333,7 +347,7 @@ Image{
                 anchors.bottomMargin: 3
                 anchors.left: appListLeftBorder.right
                 anchors.right: parent.right
-                model: appsListModel
+                model: appsModel
                 clip: true
                 //cacheBuffer: 2147483647 - The cache with a high value has been disabled, performance issues arise with using the proxy model and application search, and there was an issue with displaying delegates in the grid view layout.
 
@@ -342,10 +356,10 @@ Image{
                     width: appsListView.width
                     height: 23
 
-                    required property string name
-                    required property string icon
-                    required property string exec
-                    required property string id
+                    required property var model
+                    readonly property string name: model.name
+                    readonly property string icon: model.icon
+                    readonly property string appId: model.id
 
                     Rectangle{
                         anchors.fill: parent
@@ -355,7 +369,9 @@ Image{
 
                     Image {
                         id: appListIcon
-                        source: "image://backend_app_icon/" + appsListDelegate.icon
+                        source: "image://icontheme/" + appsListDelegate.icon
+                        sourceSize: Qt.size(16, 16)
+                        asynchronous: true
                         anchors.top: parent.top
                         anchors.left: parent.left
                         anchors.leftMargin: 6
@@ -396,8 +412,7 @@ Image{
                                            contextMenu.popup(mouse.x + 1, mouse.y)
                                            //contextMenu.open()
                                        } else {
-                                           root.requestHide()
-                                           backend.runCommand(exec)
+                                           root.launch(appsListDelegate.appId)
                                            searchField.text = ""
                                        }
                                    }
@@ -424,8 +439,7 @@ Image{
                             fontWeight: Font.Bold
                             onTriggered: {
                                 contextMenu.close()
-                                root.requestHide()
-                                backend.runCommand(exec)
+                                root.launch(appsListDelegate.appId)
                             }
                         }
 
@@ -439,7 +453,7 @@ Image{
                             id: pinToStartMenuItem
                             text: "Pin to Start menu"
                             onTriggered: {
-                                favoriteAppsModel.addFavorite(id);
+                                favoriteAppsModel.add(appsListDelegate.appId)
                             }
                         }
 
@@ -542,9 +556,6 @@ Image{
                     radius: 0
                 }
 
-                onTextChanged: {
-                    appsListModel.setFilterFixedString(searchField.text);
-                }
             }
         }
     }

@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Controls
-import Maia.Backend
+import Maia.Apps
 import GnomeFrontend
 
 Rectangle{
@@ -17,8 +17,16 @@ Rectangle{
         source: "../../assets/fonts/NotoSans-Regular.ttf"
     }
 
-    MFavoritesAppsModel{
-    id: favoriteAppsModel
+    // The user's favourites (the apps service, every shell's): "Pin to Dash" adds one
+    FavoritesModel {
+        id: favoriteAppsModel
+    }
+
+    // Every application, the matches of the search best first (the apps service)
+    AppsModel {
+        id: appsModel
+
+        filter: searchField.text
     }
 
     GTextField {
@@ -33,9 +41,6 @@ Rectangle{
         anchors.rightMargin: 1
         anchors.horizontalCenter: parent.horizontalCenter
 
-        onTextChanged: {
-            appsListModel.setFilterFixedString(searchField.text);
-        }
     }
 
 
@@ -48,7 +53,7 @@ Rectangle{
         anchors.bottom: parent.bottom
         anchors.leftMargin: margins
         anchors.rightMargin: margins
-        model: appsListModel
+        model: appsModel
         clip: true
         cellWidth: 181
         cellHeight: 181
@@ -68,10 +73,11 @@ Rectangle{
             }
 
 
-            required property string name
-            required property string icon
-            required property string exec
-            required property string id
+            // Roles through 'model' ('id' cannot be a property's name)
+            required property var model
+            readonly property string name: model.name
+            readonly property string icon: model.icon
+            readonly property string appId: model.id
 
             Rectangle {
                 width: 145
@@ -85,13 +91,14 @@ Rectangle{
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.top: parent.top
                     anchors.topMargin: 12
-                    source: "image://backend_app_icon/" + appDelegate.icon
+                    source: "image://icontheme/" + appDelegate.icon
                     width: 96
                     height: 96
                     sourceSize.height: 96
                     sourceSize.width: 96
                     cache: true
-                    //asynchronous: true
+                    // Rendered in the GUI thread a few at a time between frames (IconThemeProvider)
+                    asynchronous: true
                 }
 
                 Text{
@@ -120,12 +127,13 @@ Rectangle{
                     onClicked: (mouse)=> {
                                    if (mouse.button === Qt.LeftButton){
                                        root.appLaunched()
-                                       backend.runCommand(exec)
+                                       // The session starts it, with the click's activation token
+                                       Apps.launch(appDelegate.appId, [], root.Window.window)
                                    }
                                }
                     onPressed: (mouse)=> {
                                    if (mouse.button === Qt.RightButton){
-                                       contextMenu.showMenu(appDelegate.id)
+                                       contextMenu.showMenu(appDelegate.appId)
                                    }
                                }
                 }
@@ -151,7 +159,7 @@ Rectangle{
         GMenuItem{
             text: qsTr("Pin to Dash")
             onTriggered: {
-                favoriteAppsModel.addFavorite(contextMenu.app_id);
+                favoriteAppsModel.add(contextMenu.app_id)
             }
         }
 

@@ -6,7 +6,7 @@ import LumenFrontend
 SubtleButton {
     id: control
 
-    // Icon url, e.g. "image://backend_app_icon/firefox" or Theme.iconUrl("kate")
+    // Icon url, e.g. Theme.iconUrl("kate")
     property url iconSource
 
     implicitWidth: 96

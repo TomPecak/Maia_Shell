@@ -1,6 +1,7 @@
 #include <csignal>
 #include <memory>
 
+#include <QCommandLineParser>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDir>
@@ -14,10 +15,9 @@
 #include <QtQuick3D/qquick3d.h>
 #include <QtPlugin>
 
-#include <AppsListModel.hpp>
 #include <MAudioBackend.hpp>
 #include <Backend.hpp>
-#include <BackendAppsIconsProvider.hpp>
+#include <ShellIconTheme.hpp>
 #include <helper/Process.hpp>
 #include <private/ProxyWindowServer.hpp>
 #include <FrontendModules.hpp>
@@ -160,15 +160,10 @@ int main(int argc, char *argv[])
 
         Backend backend(homePath);
 
-        //INIT QML ENGINE ICON PROVIDERS
-        //the engine takes ownership of image providers and deletes them in its destructor
-        engine.addImageProvider(QLatin1String("backend_app_icon"), new BackendAppsIconsProvider);
+        // Icons: the shell's theme, and image://icontheme (the applications come from Maia.Apps)
+        useShellIconTheme();
+        // The engine takes ownership of image providers and deletes them in its destructor
         engine.addImageProvider(QStringLiteral("icontheme"), new IconThemeProvider());
-
-        //INIT QML ENGINE CONTEXT PROPERTIES
-        DesktopApplicationModel appsListModel;
-        FilterProxyModel filterProxyModel;
-        filterProxyModel.setSourceModel(&appsListModel);
 
         ProxyWindowLocalServer server;
         if (!server.startServer(proxyWinAddress)) {
@@ -176,8 +171,6 @@ int main(int argc, char *argv[])
         }
 
         engine.rootContext()->setContextProperty(QStringLiteral("HOME"), homePath);
-        //Apps List models
-        engine.rootContext()->setContextProperty(QStringLiteral("appsListModel"), &filterProxyModel);
 
         engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
 

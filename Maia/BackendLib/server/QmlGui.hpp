@@ -3,11 +3,8 @@
 #include <QObject>
 #include <QQmlApplicationEngine>
 
-#include "../AppsListModel.hpp"
 #include "../MAudioBackend.hpp"
 #include "../Backend.hpp"
-#include "../BackendAppsIconsProvider.hpp"
-#include "FavoriteAppsListModel.hpp"
 #include "FrontendModules.hpp"
 
 class QmlGui : public QObject
@@ -32,7 +29,5 @@ private:
     FrontendModules frontendModules;
     QQmlApplicationEngine engine;
     Backend backend;
-    DesktopApplicationModel appsListModel;
-    FilterProxyModel filterProxyModel;
     MAudioBackend audioBackend;
 };

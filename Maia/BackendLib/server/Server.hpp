@@ -4,7 +4,6 @@
 #include <QObject>
 #include <QQmlApplicationEngine>
 
-#include "FavoriteAppsService.hpp"
 #include "FrontendManagerService.hpp"
 #include "FrontendLoader.hpp"
 #include "LocaleSettingsService.hpp"
@@ -26,8 +25,6 @@ private Q_SLOTS:
 private:
     FrontendManagerService m_frontendManagerService;
 
-    DesktopApplicationModel m_applicationModel;
-    FavoriteAppsService m_favoriteAppsService;
     LocaleSettingsService m_localeSettingsService;
 
     FrontendLoader m_guiManager;

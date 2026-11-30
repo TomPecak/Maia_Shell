@@ -4,6 +4,7 @@
 #include <QSurface>
 
 #include <IconThemeProvider.hpp>
+#include <ShellIconTheme.hpp>
 
 #include "../maia_version.h"
 
@@ -30,18 +31,14 @@ void QmlGui::initQmlEngine()
     // QML_IMPORT_PATH: a build's modules can be tried with an installed Maia
     engine.setImportPathList(engine.importPathList() << QStringLiteral(MAIA_QML_INSTALL_DIR));
 
-    //INIT QML ENGINE ICON PROVIDERS
-    //the engine takes ownership of image providers and deletes them in its destructor
-    engine.addImageProvider(QLatin1String("backend_app_icon"), new BackendAppsIconsProvider);
+    // Icons: the shell's theme, and image://icontheme (the applications come from Maia.Apps)
+    useShellIconTheme();
+    // The engine takes ownership of image providers and deletes them in its destructor
     engine.addImageProvider(QStringLiteral("icontheme"), new IconThemeProvider());
 
     //INIT QML ENGINE CONTEXT PROPERTIES
 
-    filterProxyModel.setSourceModel(&appsListModel);
-
     engine.rootContext()->setContextProperty(QStringLiteral("HOME"), homePath);
-    //Apps List models
-    engine.rootContext()->setContextProperty(QStringLiteral("appsListModel"), &filterProxyModel);
 
     engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
 

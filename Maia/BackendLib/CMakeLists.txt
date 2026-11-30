@@ -46,10 +46,8 @@ qt_add_qml_module(${PROJECT_NAME}
     SOURCES
     Backend.hpp
     Backend.cpp
-    AppsListModel.hpp
-    AppsListModel.cpp
 
-    SOURCES BackendAppsIconsProvider.hpp
+    SOURCES ShellIconTheme.hpp
     SOURCES MAudioBackend.hpp
     SOURCES MAudioBackend.cpp
     SOURCES ThemesModel.hpp
@@ -90,13 +88,6 @@ qt_add_qml_module(${PROJECT_NAME}
     SOURCES client/private/ProxyWindowController.cpp
     SOURCES MProxyWindow.hpp
     SOURCES MProxyWindow.cpp
-    SOURCES server/FavoriteAppsService.hpp
-    SOURCES server/FavoriteAppsService.cpp
-    SOURCES server/Application.hpp
-    SOURCES server/Application.cpp
-    SOURCES MFavoritesAppsModel.hpp
-    SOURCES MFavoritesAppsModel.cpp
-    SOURCES server/FavoriteAppsListModel.hpp
     SOURCES audio/MPreferredDevice.hpp
     SOURCES audio/MPreferredDevice.cpp
     SOURCES server/FrontendInfo.hpp

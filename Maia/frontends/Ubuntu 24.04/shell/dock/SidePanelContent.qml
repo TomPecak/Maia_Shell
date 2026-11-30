@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import org.kde.kirigami as Kirigami
-import Maia.Backend
+import Maia.Apps
 import Maia.Windows as Windows
 
 import GnomeFrontend
@@ -16,7 +16,8 @@ Rectangle{
 
     signal launcherButtonClicked()
 
-    MFavoritesAppsModel{
+    // The user's favourites (the apps service, every shell's), in the user's order
+    FavoritesModel {
         id: favoriteAppsModel
     }
 
@@ -40,7 +41,7 @@ Rectangle{
         GMenuItem{
             text: qsTr("Unpin")
             onTriggered: {
-                favoriteAppsModel.removeFavorite(favContextMenu.app_id)
+                favoriteAppsModel.remove(favContextMenu.app_id)
             }
 
         }
@@ -79,14 +80,11 @@ Rectangle{
                 height: width
                 //hoverEnabled: true
 
-                // icon.source: "image://backend_app_icon/" + model.appIcon
-                // icon.width: 48
-                // icon.height: 48
-
                 Image{
                     anchors.centerIn: parent
 
-                    source: "image://backend_app_icon/" + model.appIcon
+                    source: "image://icontheme/" + model.icon
+                    asynchronous: true
 
                     width: 48
                     height: 48
@@ -114,12 +112,13 @@ Rectangle{
 
                     onClicked: (mouse)=> {
                                    if (mouse.button === Qt.LeftButton){
-                                       backend.runCommand(model.appExec)
+                                       // The session starts it, with the click's activation token
+                                       Apps.launch(model.id, [], root.Window.window)
                                    }
                                }
                     onPressed: (mouse)=> {
                                    if (mouse.button === Qt.RightButton){
-                                       favContextMenu.showMenu(model.appId)
+                                       favContextMenu.showMenu(model.id)
                                    }
                                }
                 }

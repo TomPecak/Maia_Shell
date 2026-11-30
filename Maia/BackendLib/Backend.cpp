@@ -175,8 +175,6 @@ bool Backend::copyQrcDirectory(const QString &sourcePath, const QString &targetP
     return true;
 }
 
-void Backend::startApplication(const QString &id) {}
-
 void Backend::startProcess(const QString &proc)
 {
     QProcess::startDetached(proc);

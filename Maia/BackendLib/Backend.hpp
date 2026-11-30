@@ -41,7 +41,6 @@ public:
     //window management
 
     //process
-    Q_INVOKABLE void startApplication(const QString &id);
     Q_INVOKABLE void startProcess(const QString &proc);
     Q_INVOKABLE void runCommand(const QString &cmd);
 

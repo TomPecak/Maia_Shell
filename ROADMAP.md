@@ -74,10 +74,11 @@ contracts (see "Principles" below).
 - [ ] **Correct application of a window** (TODO 1). Wrong or generic icons and grouping for
       scripts, Electron, Flatpak, Snap, AppImage, Wine and Steam windows; follow Plasma's matching
       order and rules.
-- [ ] **One index of applications: `maia-apps-service` + `Maia.Apps`.** Three places read
-      `.desktop` files today, each its own way: Lumen's start menu (`BackendLib/AppsListModel`, read
-      once: a newly installed app needs a restart of the shell), the window service
-      (`apps.rs`), the notification service (`desktop.rs`). One service instead:
+- [ ] **One index of applications: `maia-apps-service` + `Maia.Apps`.** Every shell's menus are
+      on it (2026-11-29, branch `maia/apps-menus`: Lumen, Maia, Ubuntu 24.04, XPLuna; the shell's
+      own reading of `.desktop` files, `BackendLib/AppsListModel`, is gone). Two places still read
+      `.desktop` files their own way: the window service (`apps.rs`), the notification service
+      (`desktop.rs`). What is left of one service:
       - an index of id, name, generic name, icon name, categories, MIME types, Exec,
         `StartupWMClass`, `NoDisplay`, actions; translated names also through gettext domains
         (`X-Ubuntu-Gettext-Domain`): GNOME's apps are shown in English today;
@@ -96,8 +97,11 @@ contracts (see "Principles" below).
       set up. The active frontend's look is in force, `Maia.Appearance` gives it to every shell and
       app live, and the desktop portal (`org.freedesktop.appearance`) and KDE's colours give it to
       the other apps; switching the frontend switches to its own look.
-- [ ] **Favourite apps shared by every shell** over a contract (today `FavoriteAppsService` on
-      D-Bus in the shell process).
+- [x] **Favourite apps shared by every shell** (2026-11-29, branch `maia/apps-menus`): in
+      `maia-apps-service` (`watchFavorites`, `addFavorite`, `removeFavorite`; desktop ids in
+      `maia-apps-service.json`, taken over from `maia.conf`), `FavoritesModel` of `Maia.Apps`; Ubuntu
+      24.04's dock and XPLuna's start menu show them. What a shell pins to its own taskbar or dock
+      (Lumen's pinned apps) is the shell's layout, a separate thing still to do.
 - [ ] **Mock-ups in Lumen's quick settings:** airplane mode (NetworkManager and rfkill), night light
       (KWin's night light, or the compositor's).
 - [x] **Files** (2026-11-29, branch `maia/files`): `maia-files-service` (folders live, search, places,
