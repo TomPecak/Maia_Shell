@@ -13,6 +13,8 @@
 
 #include "NetworkSource.h"
 
+#include <JsFunction.h>
+
 #include <QJSValue>
 #include <QObject>
 #include <QVariantMap>
@@ -71,7 +73,8 @@ Q_SIGNALS:
 
 private:
     // callback(result, value) with the value converted for JavaScript
-    void call(const QJSValue &callback, const Result &result, const QVariant &value = {});
+    // A JS callback through the connection's thread is a JsFunction (JsFunction.h)
+    void call(const JsFunction &callback, const Result &result, const QVariant &value = {});
 
     NetworkSource *m_source;
 };

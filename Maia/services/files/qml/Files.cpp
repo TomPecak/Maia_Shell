@@ -131,7 +131,7 @@ void Files::refreshRecent(int limit)
     });
 }
 
-void Files::call(const QJSValue &callback, const QJSValueList &arguments)
+void Files::call(const JsFunction &callback, const QJSValueList &arguments)
 {
     if (!callback.isCallable())
         return;
@@ -142,7 +142,7 @@ void Files::call(const QJSValue &callback, const QJSValueList &arguments)
 
 void Files::stat(const QString &path, const QJSValue &callback)
 {
-    FilesConnection::instance()->stat(path, this, [this, callback](const FileEntry &entry, const QString &error) {
+    FilesConnection::instance()->stat(path, this, [this, callback = JsFunction(callback)](const FileEntry &entry, const QString &error) {
         QJSEngine *engine = qjsEngine(this);
         if (!engine)
             return;
@@ -152,41 +152,41 @@ void Files::stat(const QString &path, const QJSValue &callback)
 
 void Files::createFolder(const QString &parent, const QString &baseName, const QJSValue &callback)
 {
-    FilesConnection::instance()->createFolder(parent, baseName, this, [this, callback](const QString &name, const QString &error) {
+    FilesConnection::instance()->createFolder(parent, baseName, this, [this, callback = JsFunction(callback)](const QString &name, const QString &error) {
         call(callback, {name, error});
     });
 }
 
 void Files::rename(const QString &parent, const QString &oldName, const QString &newName, const QJSValue &callback)
 {
-    FilesConnection::instance()->rename(parent, oldName, newName, this, [this, callback](const QString &error) {
+    FilesConnection::instance()->rename(parent, oldName, newName, this, [this, callback = JsFunction(callback)](const QString &error) {
         call(callback, {error});
     });
 }
 
 void Files::addBookmark(const QString &path, const QString &name, const QString &before, const QJSValue &callback)
 {
-    FilesConnection::instance()->addBookmark(path, name, before, this, [this, callback](const QString &error) { call(callback, {error}); });
+    FilesConnection::instance()->addBookmark(path, name, before, this, [this, callback = JsFunction(callback)](const QString &error) { call(callback, {error}); });
 }
 
 void Files::removeBookmark(const QString &id, const QJSValue &callback)
 {
-    FilesConnection::instance()->removeBookmark(id, this, [this, callback](const QString &error) { call(callback, {error}); });
+    FilesConnection::instance()->removeBookmark(id, this, [this, callback = JsFunction(callback)](const QString &error) { call(callback, {error}); });
 }
 
 void Files::renameBookmark(const QString &id, const QString &name, const QJSValue &callback)
 {
-    FilesConnection::instance()->renameBookmark(id, name, this, [this, callback](const QString &error) { call(callback, {error}); });
+    FilesConnection::instance()->renameBookmark(id, name, this, [this, callback = JsFunction(callback)](const QString &error) { call(callback, {error}); });
 }
 
 void Files::moveBookmark(const QString &id, const QString &before, const QJSValue &callback)
 {
-    FilesConnection::instance()->moveBookmark(id, before, this, [this, callback](const QString &error) { call(callback, {error}); });
+    FilesConnection::instance()->moveBookmark(id, before, this, [this, callback = JsFunction(callback)](const QString &error) { call(callback, {error}); });
 }
 
 void Files::setPlaceHidden(const QString &path, bool hidden, const QJSValue &callback)
 {
-    FilesConnection::instance()->setPlaceHidden(path, hidden, this, [this, callback](const QString &error) { call(callback, {error}); });
+    FilesConnection::instance()->setPlaceHidden(path, hidden, this, [this, callback = JsFunction(callback)](const QString &error) { call(callback, {error}); });
 }
 
 QVariantMap Files::bookmarkOf(const QString &path) const

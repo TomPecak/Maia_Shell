@@ -1,5 +1,7 @@
 #include "WindowDecorations.h"
 
+#include <JsFunction.h>
+
 #include <QJSEngine>
 #include <QPointer>
 #include <QUrl>
@@ -8,12 +10,13 @@ namespace MaiaAppearance {
 
 namespace {
 
-// A JavaScript callback for a command: called with { ok, error, message } and the extra values
+// A JavaScript callback for a command: called with { ok, error, message } and the extra values.
+// The command goes through the connection's thread: the function only as a JsFunction.
 AppearanceSource::Callback jsCallback(QObject *owner, const QJSValue &callback)
 {
     if (!callback.isCallable())
         return {};
-    return [owner = QPointer<QObject>(owner), callback](const Result &result) mutable {
+    return [owner = QPointer<QObject>(owner), callback = JsFunction(callback)](const Result &result) mutable {
         QJSEngine *engine = owner ? qjsEngine(owner) : nullptr;
         if (!engine)
             return;
@@ -178,7 +181,7 @@ void WindowDecorations::install(const QString &pathOrUrl, const QJSValue &callba
     const QUrl url(pathOrUrl);
     const QString path = url.isLocalFile() ? url.toLocalFile() : pathOrUrl;
     auto done = jsCallback(this, callback);
-    m_source->install(path, [this, callback, done](const Result &result, const QString &themeId) mutable {
+    m_source->install(path, [this, callback = JsFunction(callback), done](const Result &result, const QString &themeId) mutable {
         if (!callback.isCallable())
             return;
         QJSEngine *engine = qjsEngine(this);

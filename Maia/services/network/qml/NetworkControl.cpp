@@ -48,7 +48,7 @@ QVariantMap NetworkControl::newSettings(const QString &ssid, int security) const
     return settingsToMap(settings);
 }
 
-void NetworkControl::call(const QJSValue &callback, const Result &result, const QVariant &value)
+void NetworkControl::call(const JsFunction &callback, const Result &result, const QVariant &value)
 {
     if (!callback.isCallable())
         return;
@@ -59,14 +59,14 @@ void NetworkControl::call(const QJSValue &callback, const Result &result, const 
     object.setProperty(QStringLiteral("ok"), result.error == Network::ErrorCode::None);
     object.setProperty(QStringLiteral("error"), int(result.error));
     object.setProperty(QStringLiteral("message"), result.message);
-    QJSValue(callback).call({object, engine->toScriptValue(value)});
+    callback.call({object, engine->toScriptValue(value)});
 }
 
 void NetworkControl::connectWithSettings(const QString &deviceId, const QVariantMap &settings, const QVariantList &secrets,
                                          const QJSValue &callback)
 {
     m_source->connectWithSettings(deviceId, settingsFromMap(settings), secretsFromList(secrets),
-                                  [self = QPointer(this), callback](const Result &result, const QString &uuid) {
+                                  [self = QPointer(this), callback = JsFunction(callback)](const Result &result, const QString &uuid) {
                                       if (self)
                                           self->call(callback, result, uuid);
                                   });
@@ -74,7 +74,7 @@ void NetworkControl::connectWithSettings(const QString &deviceId, const QVariant
 
 void NetworkControl::settings(const QString &uuid, const QJSValue &callback)
 {
-    m_source->settings(uuid, [self = QPointer(this), callback](const Result &result, const ConnectionSettingsData &settings) {
+    m_source->settings(uuid, [self = QPointer(this), callback = JsFunction(callback)](const Result &result, const ConnectionSettingsData &settings) {
         if (self)
             self->call(callback, result, settingsToMap(settings));
     });
@@ -83,7 +83,7 @@ void NetworkControl::settings(const QString &uuid, const QJSValue &callback)
 void NetworkControl::updateSettings(const QString &uuid, const QVariantMap &settings, const QVariantList &secrets,
                                     const QJSValue &callback)
 {
-    m_source->updateSettings(uuid, settingsFromMap(settings), secretsFromList(secrets), [self = QPointer(this), callback](const Result &result) {
+    m_source->updateSettings(uuid, settingsFromMap(settings), secretsFromList(secrets), [self = QPointer(this), callback = JsFunction(callback)](const Result &result) {
         if (self)
             self->call(callback, result);
     });
@@ -91,7 +91,7 @@ void NetworkControl::updateSettings(const QString &uuid, const QVariantMap &sett
 
 void NetworkControl::secrets(const QString &uuid, const QJSValue &callback)
 {
-    m_source->secrets(uuid, [self = QPointer(this), callback](const Result &result, const QList<SecretData> &secrets) {
+    m_source->secrets(uuid, [self = QPointer(this), callback = JsFunction(callback)](const Result &result, const QList<SecretData> &secrets) {
         if (self)
             self->call(callback, result, secretsToList(secrets));
     });
@@ -99,7 +99,7 @@ void NetworkControl::secrets(const QString &uuid, const QJSValue &callback)
 
 void NetworkControl::qrCode(const QString &uuid, const QJSValue &callback)
 {
-    m_source->qrCode(uuid, [self = QPointer(this), callback](const Result &result, const QrCodeData &code) {
+    m_source->qrCode(uuid, [self = QPointer(this), callback = JsFunction(callback)](const Result &result, const QrCodeData &code) {
         if (self) {
             self->call(callback, result,
                        QVariantMap{{QStringLiteral("text"), code.text}, {QStringLiteral("size"), code.size}, {QStringLiteral("modules"), code.modules}});
@@ -110,7 +110,7 @@ void NetworkControl::qrCode(const QString &uuid, const QJSValue &callback)
 void NetworkControl::startHotspot(const QString &deviceId, const QString &ssid, const QString &password, const QJSValue &callback)
 {
     m_source->startHotspot(deviceId, ssid, password,
-                           [self = QPointer(this), callback](const Result &result, const QString &uuid, const QString &password) {
+                           [self = QPointer(this), callback = JsFunction(callback)](const Result &result, const QString &uuid, const QString &password) {
                                if (self)
                                    self->call(callback, result, QVariantMap{{QStringLiteral("uuid"), uuid}, {QStringLiteral("password"), password}});
                            });
@@ -118,7 +118,7 @@ void NetworkControl::startHotspot(const QString &deviceId, const QString &ssid, 
 
 void NetworkControl::stopHotspot(const QString &deviceId, const QJSValue &callback)
 {
-    m_source->stopHotspot(deviceId, [self = QPointer(this), callback](const Result &result) {
+    m_source->stopHotspot(deviceId, [self = QPointer(this), callback = JsFunction(callback)](const Result &result) {
         if (self)
             self->call(callback, result);
     });

@@ -34,6 +34,8 @@ maia_capnp_generate_cpp(MaiaAppearance
         ${CMAKE_CURRENT_SOURCE_DIR}/../contract/appearance.capnp
 )
 target_include_directories(MaiaAppearance PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# JsFunction.h: JavaScript callbacks through the connection's thread
+target_include_directories(MaiaAppearance PUBLIC ${CMAKE_SOURCE_DIR}/Maia/services/shared/qml)
 target_link_libraries(MaiaAppearance PUBLIC Qt6::Core Qt6::Gui Qt6::Qml)
 # Cap'n Proto reports errors as exceptions (KDE settings turn them off by default)
 kde_target_enable_exceptions(MaiaAppearance PRIVATE)

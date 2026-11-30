@@ -34,6 +34,8 @@ maia_capnp_generate_cpp(MaiaApps
     SCHEMAS ${CMAKE_CURRENT_SOURCE_DIR}/../contract/apps.capnp
 )
 target_include_directories(MaiaApps PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# JsFunction.h: JavaScript callbacks through the connection's thread
+target_include_directories(MaiaApps PUBLIC ${CMAKE_SOURCE_DIR}/Maia/services/shared/qml)
 target_link_libraries(MaiaApps PUBLIC Qt6::Core Qt6::Gui Qt6::Qml PRIVATE KF6::WindowSystem)
 # Cap'n Proto reports errors as exceptions (KDE settings turn them off by default)
 kde_target_enable_exceptions(MaiaApps PRIVATE)
@@ -44,7 +46,7 @@ if(BUILD_TESTING)
     # The module against the real service, with fake applications in a temporary directory
     find_package(Qt6 ${REQUIRED_QT_VERSION} REQUIRED COMPONENTS Test)
     add_executable(tst_apps tests/tst_apps.cpp)
-    target_link_libraries(tst_apps PRIVATE Maia::Apps Maia::CapnProto Qt6::Test)
+    target_link_libraries(tst_apps PRIVATE Maia::Apps Maia::CapnProto Qt6::Test Qt6::Qml)
     target_include_directories(tst_apps PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/capnp)
     kde_target_enable_exceptions(tst_apps PRIVATE)
     get_target_property(apps_service maia-apps-service MAIA_CARGO_BINARY)

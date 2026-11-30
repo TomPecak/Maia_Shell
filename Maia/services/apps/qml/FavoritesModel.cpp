@@ -4,6 +4,8 @@
 
 #include <QDebug>
 
+#include <JsFunction.h>
+
 namespace MaiaApps {
 
 FavoritesModel::FavoritesModel(QObject *parent)
@@ -39,13 +41,13 @@ QList<int> FavoritesModel::rows(const AppCatalog &catalog) const
 
 std::function<void(const QString &)> FavoritesModel::reply(const QJSValue &callback, const char *what, const QString &appId)
 {
-    return [callback, what, appId](const QString &error) {
+    // Through the connection's thread: the JS function only as a JsFunction
+    return [callback = JsFunction(callback), what, appId](const QString &error) {
         if (!error.isEmpty())
             qWarning().noquote() << "[Maia.Apps]" << what << appId << ":" << error;
         if (!callback.isCallable())
             return;
-        QJSValue call = callback;
-        const QJSValue result = call.call({error});
+        const QJSValue result = callback.call({error});
         if (result.isError())
             qWarning().noquote() << "[Maia.Apps] callback:" << result.toString();
     };

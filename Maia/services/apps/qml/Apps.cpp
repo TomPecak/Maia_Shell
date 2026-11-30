@@ -2,6 +2,8 @@
 
 #include "AppsConnection.h"
 
+#include <JsFunction.h>
+
 #include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QJSEngine>
@@ -47,11 +49,11 @@ bool Apps::connected() const
 
 std::function<void(const QString &)> Apps::reply(const QJSValue &callback)
 {
-    return [callback](const QString &error) {
+    // Through the connection's thread: the JS function only as a JsFunction
+    return [callback = JsFunction(callback)](const QString &error) {
         if (!callback.isCallable())
             return;
-        QJSValue call = callback;
-        const QJSValue result = call.call({error});
+        const QJSValue result = callback.call({error});
         if (result.isError())
             qWarning().noquote() << "[Maia.Apps] callback:" << result.toString();
     };
@@ -59,15 +61,14 @@ std::function<void(const QString &)> Apps::reply(const QJSValue &callback)
 
 void Apps::appsFor(const QString &mimeType, const QJSValue &callback)
 {
-    AppsConnection::instance()->appsFor(mimeType, this, [this, callback](const QString &defaultApp, const QList<AppData> &apps) {
+    AppsConnection::instance()->appsFor(mimeType, this, [this, callback = JsFunction(callback)](const QString &defaultApp, const QList<AppData> &apps) {
         QJSEngine *engine = qjsEngine(this);
         if (!engine || !callback.isCallable())
             return;
         QVariantList list;
         for (const AppData &app : apps)
             list.append(app.toMap());
-        QJSValue call = callback;
-        const QJSValue result = call.call({defaultApp, engine->toScriptValue(list)});
+        const QJSValue result = callback.call({defaultApp, engine->toScriptValue(list)});
         if (result.isError())
             qWarning().noquote() << "[Maia.Apps] callback:" << result.toString();
     });

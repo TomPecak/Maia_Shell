@@ -4,6 +4,8 @@
 
 #include "NetworkSource.h"
 
+#include <JsFunction.h>
+
 #include <QAbstractListModel>
 #include <QJSEngine>
 #include <QJSValue>
@@ -12,12 +14,13 @@
 
 namespace MaiaNetwork {
 
-// A JavaScript callback for a command: called with { ok, error, message } (error: Network.ErrorCode)
+// A JavaScript callback for a command: called with { ok, error, message } (error: Network.ErrorCode).
+// The command goes through the connection's thread: the function only as a JsFunction.
 inline NetworkSource::Callback jsCallback(QObject *owner, const QJSValue &callback)
 {
     if (!callback.isCallable())
         return {};
-    return [owner = QPointer<QObject>(owner), callback](const Result &result) mutable {
+    return [owner = QPointer<QObject>(owner), callback = JsFunction(callback)](const Result &result) mutable {
         QJSEngine *engine = owner ? qjsEngine(owner) : nullptr;
         if (!engine)
             return;

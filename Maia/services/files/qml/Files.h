@@ -14,6 +14,8 @@
 #include "FileData.h"
 #include "FileJob.h"
 
+#include <JsFunction.h>
+
 #include <QJSValue>
 #include <QList>
 #include <QObject>
@@ -112,7 +114,8 @@ Q_SIGNALS:
 
 private:
     FileJob *startJob(FileJob::Kind kind, const QStringList &items, const QString &destination, const QString &conflicts);
-    void call(const QJSValue &callback, const QJSValueList &arguments);
+    // A JS callback through the connection's thread is a JsFunction (JsFunction.h)
+    void call(const JsFunction &callback, const QJSValueList &arguments);
     void loadAll();
 
     QString m_homePath;

@@ -10,7 +10,10 @@
 #include "AppsModel.h"
 #include "FavoritesModel.h"
 
+#include <JsFunction.h>
+
 #include <QAbstractItemModelTester>
+#include <QJSEngine>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -20,6 +23,7 @@
 #include <QTest>
 
 #include <memory>
+#include <thread>
 
 using namespace MaiaApps;
 
@@ -40,6 +44,7 @@ private Q_SLOTS:
     void searchResultsOnly();
     void quietChanges();
     void manyApplications();
+    void aJsFunctionInAnotherThread();
     void terminals();
 
 private:
@@ -424,6 +429,20 @@ void TestApps::manyApplications()
     model.setFilter("bulk program");
     QCOMPARE(model.get(0).value("name").toString(), QStringLiteral("Bulk Program 0"));
     QCOMPARE(model.get(2).value("name").toString(), QStringLiteral("Bulk Program 2"));
+}
+
+void TestApps::aJsFunctionInAnotherThread()
+{
+    // Copied, dropped there, even the last handle: the engine's value is destroyed in its thread
+    QJSEngine engine;
+    JsFunction function(engine.evaluate("(function (x) { return x + 1 })"));
+    QVERIFY(function.isCallable());
+    std::thread([copy = function] { JsFunction more = copy; }).join();
+    QCOMPARE(function.call({41}).toInt(), 42);
+    std::thread([last = std::move(function)] {}).join();
+    QCoreApplication::processEvents();
+    engine.collectGarbage();
+    QVERIFY(!JsFunction(QJSValue(3)).isCallable());
 }
 
 void TestApps::terminals()
