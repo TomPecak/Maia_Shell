@@ -1,5 +1,5 @@
 """Ubuntu 24.04: the launcher lists and finds the applications and starts them, the dock shows
-the favourites (taken over from maia.conf) and starts them (run.py)"""
+the favourites and starts them (run.py)"""
 import time
 
 
@@ -7,13 +7,16 @@ def run(h, check):
     for _ in range(100):
         try:
             st = h.cmd("state", timeout=2)
-            if st["grid"]["count"] > 3 and st["favorites"]:
+            if st["grid"]["count"] > 3:
                 break
         except TimeoutError:
             pass
         time.sleep(0.1)
-    check(st["favorites"] == ["probe-turtle.desktop"], "the favourites of maia.conf are taken over", st["favorites"])
-    check(st["dock"]["count"] == 1, "the dock shows them")
+    check(st["favorites"] == [] and st["dock"]["count"] == 0, "no favourites at first", st["favorites"])
+    h.cmd("favorite", "probe-turtle.desktop")
+    time.sleep(0.4)
+    st = h.cmd("state")
+    check(st["favorites"] == ["probe-turtle.desktop"] and st["dock"]["count"] == 1, "a favourite added is in the dock", st["favorites"])
     check(st["grid"]["count"] > 3, "the launcher lists every application", st["grid"]["count"])
     h.cmd("shot", h.work + "/1-launcher.png")
 

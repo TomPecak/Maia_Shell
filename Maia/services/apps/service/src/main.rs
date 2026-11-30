@@ -77,10 +77,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (mime, apps, favorites) = {
         let (dirs, settings) = (dirs.clone(), settings.clone());
         tokio::task::spawn_blocking(move || {
-            let apps = index::scan(&dirs);
-            // The favourites of maia.conf are taken over by the applications' Exec= lines
-            let favorites = favorites::at_start(&settings, &apps);
-            (MimeDb::load(&dirs.data, dirs.languages.clone()), apps, favorites)
+            (MimeDb::load(&dirs.data, dirs.languages.clone()), index::scan(&dirs), favorites::at_start(&settings))
         })
         .await?
     };

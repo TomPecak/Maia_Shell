@@ -1,4 +1,4 @@
-"""XPLuna: the start menu shows the favourites (taken over from maia.conf) and starts them, and
+"""XPLuna: the start menu shows the favourites and starts them, and
 lists every application (run.py)"""
 import time
 
@@ -7,13 +7,16 @@ def run(h, check):
     for _ in range(100):
         try:
             st = h.cmd("state", timeout=2)
-            if st["all"]["count"] > 3 and st["ids"]:
+            if st["all"]["count"] > 3:
                 break
         except TimeoutError:
             pass
         time.sleep(0.1)
-    check(st["ids"] == ["probe-turtle.desktop"], "the favourites of maia.conf are taken over", st["ids"])
-    check(st["favorites"]["names"] == ["Probe Żółw"], "the start menu shows them", st["favorites"]["names"])
+    check(st["ids"] == [] and st["favorites"]["count"] == 0, "no favourites at first", st["ids"])
+    h.cmd("favorite", "probe-turtle.desktop")
+    time.sleep(0.4)
+    st = h.cmd("state")
+    check(st["favorites"]["names"] == ["Probe Żółw"], "a favourite added is in the start menu", st["favorites"]["names"])
     check(st["all"]["count"] > 3, "every application is listed", st["all"]["count"])
     h.cmd("shot", h.work + "/1-menu.png")
 

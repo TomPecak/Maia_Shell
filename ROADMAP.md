@@ -99,7 +99,7 @@ contracts (see "Principles" below).
       the other apps; switching the frontend switches to its own look.
 - [x] **Favourite apps shared by every shell** (2026-11-29, branch `maia/apps-menus`): in
       `maia-apps-service` (`watchFavorites`, `addFavorite`, `removeFavorite`; desktop ids in
-      `maia-apps-service.json`, taken over from `maia.conf`), `FavoritesModel` of `Maia.Apps`; Ubuntu
+      `maia-apps-service.json`), `FavoritesModel` of `Maia.Apps`; Ubuntu
       24.04's dock and XPLuna's start menu show them. What a shell pins to its own taskbar or dock
       (Lumen's pinned apps) is the shell's layout, a separate thing still to do.
 - [ ] **Mock-ups in Lumen's quick settings:** airplane mode (NetworkManager and rfkill), night light

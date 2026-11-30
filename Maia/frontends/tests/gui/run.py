@@ -105,10 +105,6 @@ class Harness:
             with open(os.path.join(apps, id + ".desktop"), "w") as f:
                 f.write(f"[Desktop Entry]\nType=Application\nName={name}\nExec={probe} {id.split('-')[1]}\n"
                         f"Icon=utilities-terminal\n{extra}")
-        # The favourites as the shells kept them before the apps service (Exec= lines): it takes
-        # them over at its first start
-        with open(os.path.join(settings, "maia.conf"), "w") as f:
-            f.write(f"[General]\nFavoriteAppsList={probe} turtle, no-such-program %U\n")
 
         # A clean environment: nothing of the session that runs the test
         env = {

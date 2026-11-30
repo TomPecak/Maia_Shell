@@ -21,8 +21,8 @@ What they check:
   "Żółw", the generic name is searched, only the rows in sight are built;
 - what they start: Enter and a click start the application through the apps service, with an
   activation token from the compositor;
-- the favourites (Ubuntu's dock, XPLuna's start menu): taken over from the Exec= lines of an old
-  `maia.conf` at the service's first start, added and removed through `FavoritesModel`;
+- the favourites (Ubuntu's dock, XPLuna's start menu): none at first, then added and removed
+  through `FavoritesModel`, and started from there;
 - the frames: opening again, switching pages, scrolling, typing, hovering and the animations
   after a start miss no frame (none over 28 ms: at 60 Hz a frame takes 16.7 ms, a missed one about
   33; less is the jitter of the headless compositor). What happens once per process (the

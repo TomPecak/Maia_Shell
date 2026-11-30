@@ -48,11 +48,6 @@ impl Sandbox {
 
     /// With a session at `session` (its socket): the session starts the applications
     fn start_with(name: &str, session: Option<&Path>) -> Sandbox {
-        Sandbox::start_prepared(name, session, |_| {})
-    }
-
-    /// `prepare` gets the root before the service starts (settings of an earlier start)
-    fn start_prepared(name: &str, session: Option<&Path>, prepare: impl FnOnce(&Path)) -> Sandbox {
         let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("apps-{name}"));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("config")).unwrap();
@@ -60,7 +55,6 @@ impl Sandbox {
         fake_app(&root, "editor.desktop", "Editor", "--edit %F", "text/plain;");
         fake_app(&root, "viewer.desktop", "Viewer", "%u", "image/png;text/plain;");
         fake_app(&root, "browser.desktop", "Browser", "%U", "x-scheme-handler/https;");
-        prepare(&root);
         let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"));
         let socket = runtime.join(format!("mas-test-{}-{name}.sock", std::process::id()));
         let mut command = Command::new(env!("CARGO_BIN_EXE_maia-apps-service"));
@@ -484,23 +478,18 @@ async fn add_favorite(apps: &app_service::Client, app: &str, before: &str) -> bo
 #[test]
 fn favourites() {
     let settings = |root: &Path| root.join("config/maia").join(maia_apps::favorites::MAIA_VERSION);
-    // The shells' favourites before the service: Exec= lines in maia.conf
-    let sandbox = Sandbox::start_prepared("favorites", None, |root| {
-        std::fs::create_dir_all(settings(root)).unwrap();
-        let bin = root.join("bin");
-        std::fs::write(
-            settings(root).join("maia.conf"),
-            format!("[General]\nFavoriteAppsList={}/viewer %u, gone-program, {}/editor --edit %F\n", bin.display(), bin.display()),
-        )
-        .unwrap();
-    });
+    let sandbox = Sandbox::start("favorites");
     local(async {
         let apps = sandbox.connect().await;
         let seen = FavoritesSeen::default();
         let mut request = apps.watch_favorites_request();
         request.get().set_listener(capnp_rpc::new_client(seen.clone()));
         let _subscription = request.send().promise.await.unwrap();
-        // Taken over, by the applications' Exec= lines; the one of no application is left out
+        // None at first, nothing written
+        seen.now(&[]).await;
+        assert!(!settings(&sandbox.root).join("maia-apps-service.json").exists());
+        assert!(add_favorite(&apps, "viewer.desktop", "").await);
+        assert!(add_favorite(&apps, "editor.desktop", "").await);
         seen.now(&["viewer.desktop", "editor.desktop"]).await;
 
         assert!(add_favorite(&apps, "browser.desktop", "editor.desktop").await);
