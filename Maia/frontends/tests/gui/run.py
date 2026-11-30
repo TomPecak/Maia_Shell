@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""GUI tests of the application menus (Lumen's start menu, Maia's App Library) as they really run:
+"""GUI tests of the application menus (Lumen's start menu, Maia's App Library, Ubuntu 24.04's
+launcher and dock, XPLuna's start menu) as they really run:
 headless Wayfire on the GPU, a D-Bus of their own, a home of their own with fake applications next
 to the system's, the apps service, the frontend's file through the build's appMaiaServer, real
 input through Wayfire's stipc. They check what the menus show and start (with an activation
-token) and how long the frames take (a frame over 25 ms is one missed at 60 Hz).
+token) and how long the frames take (over 28 ms: a frame missed at 60 Hz, which shows as about
+33 ms).
 
-    run.py lumen|maia [--build DIR] [--scenario FILE] [--keep]
+    run.py lumen|maia|ubuntu|xpluna [--build DIR] [--scenario FILE] [--keep]
 
 Needs wayfire with the ipc, ipc-rules, stipc and xdg-activation plugins, and a build with
 appMaiaServer, the QML modules and maia-apps-service. Nothing of a running Maia session is used:
@@ -34,6 +36,8 @@ FRONTENDS = {
     # frontend, the tested file, its scenario
     "lumen": ("Lumen", "lumen_start_menu.qml", "scenario_lumen.py"),
     "maia": ("Maia", "maia_app_library.qml", "scenario_maia.py"),
+    "ubuntu": ("Ubuntu 24.04", "ubuntu_launcher_dock.qml", "scenario_ubuntu.py"),
+    "xpluna": ("XPLuna", "xpluna_start_menu.qml", "scenario_xpluna.py"),
 }
 
 # Fake applications: they write how they were started (name, activation token)
@@ -88,7 +92,8 @@ class Harness:
         os.makedirs(self.run_dir, mode=0o700)
         home = os.path.join(self.work, "home")
         apps = os.path.join(home, ".local/share/applications")
-        for d in [apps, home + "/.config", home + "/.cache", self.work + "/bin", self.work + "/maia-config"]:
+        settings = self.work + "/maia-config"
+        for d in [apps, home + "/.config", home + "/.cache", self.work + "/bin", settings]:
             os.makedirs(d, exist_ok=True)
         open(self.commands, "w").close()
 
@@ -100,6 +105,10 @@ class Harness:
             with open(os.path.join(apps, id + ".desktop"), "w") as f:
                 f.write(f"[Desktop Entry]\nType=Application\nName={name}\nExec={probe} {id.split('-')[1]}\n"
                         f"Icon=utilities-terminal\n{extra}")
+        # The favourites as the shells kept them before the apps service (Exec= lines): it takes
+        # them over at its first start
+        with open(os.path.join(settings, "maia.conf"), "w") as f:
+            f.write(f"[General]\nFavoriteAppsList={probe} turtle, no-such-program %U\n")
 
         # A clean environment: nothing of the session that runs the test
         env = {
@@ -107,6 +116,8 @@ class Harness:
             "XDG_CONFIG_HOME": home + "/.config", "XDG_DATA_HOME": home + "/.local/share",
             "XDG_CACHE_HOME": home + "/.cache", "XDG_DATA_DIRS": "/usr/share", "XDG_CURRENT_DESKTOP": "KDE",
             "LANG": "pl_PL.UTF-8", "QT_NO_XDG_DESKTOP_PORTAL": "1", "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/nonexistent",
+            # The settings of this Maia version (the session sets it): the service's favourites
+            "MAIA_CONFIG_DIR": settings,
         }
         bus = os.path.join(self.run_dir, "bus")
         self.start(["dbus-daemon", "--session", "--address=unix:path=" + bus, "--nofork", "--nopidfile"], env, "dbus.log")
@@ -140,7 +151,7 @@ class Harness:
             f.write(text)
 
         cenv = dict(env, QML_IMPORT_PATH=os.path.join(self.build, "qml"), LD_LIBRARY_PATH=os.path.join(self.build, "bin"),
-                    MAIA_CONFIG_DIR=self.work + "/maia-config", QML_XHR_ALLOW_FILE_READ="1")
+                    QML_XHR_ALLOW_FILE_READ="1")
         client = self.start([os.path.join(self.build, "bin/appMaiaServer"), "--mode", "client", "--source", "file://" + source,
                              "--proxy-visible", "true", "-platform", "wayland"], cenv, None)
         threading.Thread(target=self.read, args=(client.stderr,), daemon=True).start()
@@ -247,7 +258,7 @@ class Checks:
 
     def smooth(self, stats, what):
         brief = f"{stats['frames']} frames, longest {stats['max']} ms, p95 {stats['p95']} ms"
-        self(stats["over25"] == 0, what + ": no frame missed", brief)
+        self(stats["missed"] == 0, what + ": no frame missed", brief)
 
     def launched(self, lines, app):
         last = lines[-1] if lines else ""

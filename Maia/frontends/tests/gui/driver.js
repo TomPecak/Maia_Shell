@@ -23,10 +23,11 @@ function geometry(item, root) {
 }
 
 // Frame times in ms: how many, the average, the 95th percentile, the longest, how many longer
-// than 25 ms (a frame missed at 60 Hz) and which ones are over 20 ms
+// than 28 ms (a frame missed at 60 Hz: one takes 16.7 ms, a missed one about 33; under 28 is the
+// jitter of the headless compositor) and which ones are over 20 ms
 function stats(times) {
     if (times.length === 0)
-        return { frames: 0, avg: 0, p95: 0, max: 0, over25: 0, slow: [] }
+        return { frames: 0, avg: 0, p95: 0, max: 0, missed: 0, slow: [] }
     const sorted = times.slice().sort((a, b) => a - b)
     const sum = times.reduce((a, b) => a + b, 0)
     return {
@@ -34,7 +35,7 @@ function stats(times) {
         avg: +(sum / times.length).toFixed(2),
         p95: +sorted[Math.floor(sorted.length * 0.95)].toFixed(2),
         max: +sorted[sorted.length - 1].toFixed(2),
-        over25: times.filter(t => t > 25).length,
+        missed: times.filter(t => t > 28).length,
         slow: times.map((t, i) => [i, +t.toFixed(1)]).filter(p => p[1] > 20)
     }
 }

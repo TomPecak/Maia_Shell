@@ -15,7 +15,7 @@ def run(h, check):
     time.sleep(0.5)
 
     first = h.measure("show", after=0.9)
-    print(f"INFO  first opening: longest {first['max']} ms, {first['over25']} missed")
+    print(f"INFO  first opening: longest {first['max']} ms, {first['missed']} missed")
     st = h.cmd("state")
     check("input" in st["focus"].lower() or "text" in st["focus"].lower(), "the search field has the keyboard", st["focus"])
     check(st["grid"]["delegates"] < st["grid"]["count"], "only the icons in sight are built",
@@ -27,11 +27,11 @@ def run(h, check):
     check.smooth(h.measure("show", after=0.9), "opening again")
 
     cold = h.measure("scroll", "2000", after=2.3)
-    print(f"INFO  first scroll (icons not loaded yet): longest {cold['max']} ms, {cold['over25']} missed")
+    print(f"INFO  first scroll (icons not loaded yet): longest {cold['max']} ms, {cold['missed']} missed")
     check.smooth(h.measure("scroll", "2000", after=2.3), "scrolling all applications")
 
     cold = h.measure(lambda: h.type_text("probe", 0.2), after=0.3)
-    print(f"INFO  first search (new texts laid out): longest {cold['max']} ms, {cold['over25']} missed")
+    print(f"INFO  first search (new texts laid out): longest {cold['max']} ms, {cold['missed']} missed")
     h.key("KEY_ESC")
     time.sleep(0.4)
     check.smooth(h.measure(lambda: h.type_text("probe", 0.2), after=0.3), "typing a search")

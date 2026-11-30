@@ -28,11 +28,11 @@ def run(h, check):
     h.cmd("shot", h.work + "/2-all.png")
 
     cold = h.measure("scroll", "2000", after=2.3)
-    print(f"INFO  first scroll (icons not loaded yet): longest {cold['max']} ms, {cold['over25']} missed")
+    print(f"INFO  first scroll (icons not loaded yet): longest {cold['max']} ms, {cold['missed']} missed")
     check.smooth(h.measure("scroll", "2000", after=2.3), "scrolling all applications")
 
     cold = h.measure(lambda: h.type_text("probe", 0.2), after=0.3)
-    print(f"INFO  first search (new texts laid out): longest {cold['max']} ms, {cold['over25']} missed")
+    print(f"INFO  first search (new texts laid out): longest {cold['max']} ms, {cold['missed']} missed")
     for _ in "probe":
         h.key("KEY_BACKSPACE")
         time.sleep(0.1)

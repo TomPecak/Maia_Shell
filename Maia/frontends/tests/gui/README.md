@@ -7,6 +7,8 @@ build's `appMaiaServer`, real input through Wayfire's `stipc`.
 ```bash
 Maia/frontends/tests/gui/run.py lumen     # Lumen's start menu
 Maia/frontends/tests/gui/run.py maia      # Maia's App Library
+Maia/frontends/tests/gui/run.py ubuntu    # Ubuntu 24.04's launcher and dock
+Maia/frontends/tests/gui/run.py xpluna    # XPLuna's start menu
 ```
 
 Options: `--build DIR` (default `build-claude`), `--scenario FILE` (another scenario, e.g. to
@@ -19,12 +21,16 @@ What they check:
   "Żółw", the generic name is searched, only the rows in sight are built;
 - what they start: Enter and a click start the application through the apps service, with an
   activation token from the compositor;
+- the favourites (Ubuntu's dock, XPLuna's start menu): taken over from the Exec= lines of an old
+  `maia.conf` at the service's first start, added and removed through `FavoritesModel`;
 - the frames: opening again, switching pages, scrolling, typing, hovering and the animations
-  after a start miss no frame (none over 25 ms at 60 Hz). What happens once per process (the
+  after a start miss no frame (none over 28 ms: at 60 Hz a frame takes 16.7 ms, a missed one about
+  33; less is the jitter of the headless compositor). What happens once per process (the
   window's first frame, the first icons, the first texts laid out) is reported as `INFO`.
 
 How: `run.py` copies the frontend, puts the tested file (`lumen_start_menu.qml`,
-`maia_app_library.qml`) into its `shell/` and starts it. The file reads commands from a file
+`maia_app_library.qml`, `ubuntu_launcher_dock.qml`, `xpluna_start_menu.qml`) into its `shell/` and
+starts it. The file reads commands from a file
 (`driver.js`: show, state, record and stop frame times, scroll, screenshot) and answers on stderr;
 the frame times come from a `FrameAnimation`. The scenarios (`scenario_*.py`) send input and
 commands and check the answers.
