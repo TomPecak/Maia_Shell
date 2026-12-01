@@ -1085,9 +1085,9 @@ FocusScope {
         clip: true
         text: entryName
 
-        TapHandler {
-            acceptedButtons: Qt.RightButton
-            onTapped: eventPoint => view.explorer.popupTextMenu(field, eventPoint)
+        TextMenuArea {
+            textField: field
+            explorer: view.explorer
         }
 
         function finish(accept) {

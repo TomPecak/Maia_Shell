@@ -46,6 +46,7 @@ qt_add_qml_module(maia-files-app
         qml/OpenWithDialog.qml
         qml/FileIcon.qml
         qml/LabelDialog.qml
+        qml/TextMenuArea.qml
     SOURCES
         src/Explorer.h src/Explorer.cpp
         src/SingleInstance.h src/SingleInstance.cpp
@@ -69,3 +70,13 @@ install(TARGETS maia-files-app ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 # started by the apps service, xdg-open and other launchers, not only by the shell
 configure_file(org.maia.files.desktop.in ${CMAKE_CURRENT_BINARY_DIR}/org.maia.files.desktop @ONLY)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.maia.files.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+
+# The program's components on their own (tests/components/tst_*.qml), offscreen, from the sources
+if(BUILD_TESTING)
+    find_program(MAIA_QMLTESTRUNNER qmltestrunner HINTS "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_BINS}")
+    if(MAIA_QMLTESTRUNNER)
+        add_test(NAME maia-files-app-components
+            COMMAND "${MAIA_QMLTESTRUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/components")
+        set_tests_properties(maia-files-app-components PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
+endif()

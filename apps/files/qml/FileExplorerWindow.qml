@@ -363,8 +363,9 @@ Window {
         ]
     }
 
-    function popupTextMenu(field, eventPoint) {
-        const position = field.mapToItem(null, eventPoint.position.x, eventPoint.position.y)
+    // x, y: in the field
+    function popupTextMenu(field, x, y) {
+        const position = field.mapToItem(null, x, y)
         popupMenu(textMenu(field), position.x, position.y)
     }
 

@@ -216,9 +216,9 @@ Item {
             persistentSelection: true
             clip: true
 
-            TapHandler {
-                acceptedButtons: Qt.RightButton
-                onTapped: eventPoint => bar.explorer.popupTextMenu(input, eventPoint)
+            TextMenuArea {
+                textField: input
+                explorer: bar.explorer
             }
 
             onAccepted: {
@@ -275,9 +275,9 @@ Item {
         selectByMouse: true
         persistentSelection: true
 
-        TapHandler {
-            acceptedButtons: Qt.RightButton
-            onTapped: eventPoint => bar.explorer.popupTextMenu(field, eventPoint)
+        TextMenuArea {
+            textField: field
+            explorer: bar.explorer
         }
 
         // The search waits for a short pause in typing

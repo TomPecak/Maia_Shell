@@ -71,12 +71,9 @@ ModalDialog {
                 clip: true
                 onAccepted: dialog.accept()
 
-                TapHandler {
-                    acceptedButtons: Qt.RightButton
-                    onTapped: eventPoint => {
-                        if (dialog.explorer)
-                            dialog.explorer.popupTextMenu(field, eventPoint)
-                    }
+                TextMenuArea {
+                    textField: field
+                    explorer: dialog.explorer
                 }
                 Keys.onEscapePressed: {
                     dialog.close()
