@@ -3,8 +3,9 @@ import QtQuick
 import LumenFrontend
 import Maia.Files
 
-// Status bar: the number of items, the selection with its size, the progress of the jobs (copy,
-// move, the Recycle Bin: the oldest one, and how many more), and quick switches of the view
+// Status bar: the number of items, the selection with its size, what is being opened (until its
+// application has the keyboard), the progress of the jobs (copy, move, the Recycle Bin: the oldest
+// one, and how many more), and quick switches of the view
 Item {
     id: status
 
@@ -47,6 +48,64 @@ Item {
             color: Theme.textSecondary
         }
 
+        // What is being opened: "Opening “report.pdf” in Okular…", with a turning arc
+        Row {
+            id: openingRow
+
+            readonly property bool shown: status.explorer.openingText.length > 0
+            // The last text stays while the row fades out
+            property string lastText: ""
+
+            Connections {
+                target: status.explorer
+
+                function onOpeningTextChanged() {
+                    if (status.explorer.openingText.length > 0)
+                        openingRow.lastText = status.explorer.openingText
+                }
+            }
+
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Theme.spacingS
+            visible: shown || opacity > 0
+            opacity: shown ? 1 : 0
+
+            Behavior on opacity { NumberAnimation { duration: Theme.durationFast } }
+
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 1
+                height: 12
+                color: Theme.divider
+                visible: selectionLabel.visible || status.tab && status.tab.isFolder
+            }
+
+            ProgressRing {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 12
+                height: 12
+                thickness: 2
+                value: 0.3
+
+                // A NumberAnimation: an Animator would drop a frame at its start
+                NumberAnimation on rotation {
+                    running: openingRow.visible
+                    from: 0
+                    to: 360
+                    duration: 900
+                    loops: Animation.Infinite
+                }
+            }
+
+            LText {
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, 360)
+                text: openingRow.lastText
+                elide: Text.ElideMiddle
+                font.pixelSize: Theme.fontCaption
+                color: Theme.textSecondary
+            }
+        }
     }
 
     // Progress of the jobs: the oldest one that runs

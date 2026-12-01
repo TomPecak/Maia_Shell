@@ -17,6 +17,8 @@ ModalDialog {
     property string chosen: ""
 
     signal failed(string message)
+    // The chosen application starts with the file (the window shows it is being opened)
+    signal launching(var entry, string appName)
 
     // Opens the dialog for the entry; reason: why the default did not open it ("" none)
     function ask(file, reason) {
@@ -39,6 +41,7 @@ ModalDialog {
         close()
         if (remember)
             Apps.setDefault(file.mimeType, app, error => { if (error.length > 0) dialog.failed(error) })
+        dialog.launching(file, Apps.app(app).name || "")
         Apps.launch(app, [file.path], dialog.window, error => { if (error.length > 0) dialog.failed(error) })
     }
 

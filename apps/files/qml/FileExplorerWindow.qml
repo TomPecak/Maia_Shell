@@ -65,8 +65,11 @@ Window {
     onClosing: destroy()
 
     onActiveChanged: {
-        if (!active)
+        if (!active) {
             menuLayer.hide()
+            // The application that opens the file has the keyboard: it is there
+            endOpening()
+        }
     }
 
     Component {
@@ -131,6 +134,48 @@ Window {
     }
 
     // --- Opening ---
+    //
+    // Between the double click and the application's window there is up to a few seconds with
+    // nothing on the screen. The click is taken at once (under 0.1 s: the entries flash where
+    // they are, FileView), and the status bar says what happens and with which application until
+    // the application has the keyboard (this window is no longer the active one) or for a few
+    // seconds. A failure says so (the dialog of Open with, a message).
+
+    // The entries that are being opened (their paths): they flash once
+    signal filesOpening(var paths)
+    // "Opening “report.pdf” in Okular…", "" when nothing is being opened
+    property string openingText: ""
+    property int openingRound: 0
+
+    // appName: the application when it is known (Open with); else the default of the type, asked
+    function startOpening(entries, appName) {
+        filesOpening(entries.map(entry => entry.path))
+        const round = ++openingRound
+        const name = entries.length === 1 ? entries[0].name : ""
+        openingText = entries.length > 1 ? qsTr("Opening %1 files…").arg(entries.length)
+                    : appName ? qsTr("Opening “%1” in %2…").arg(name).arg(appName)
+                    : qsTr("Opening “%1”…").arg(name)
+        openingTimer.restart()
+        if (entries.length === 1 && !appName && entries[0].mimeType) {
+            Apps.appsFor(entries[0].mimeType, defaultApp => {
+                const app = Apps.app(defaultApp)
+                if (round === openingRound && openingText.length > 0 && app.name)
+                    openingText = qsTr("Opening “%1” in %2…").arg(name).arg(app.name)
+            })
+        }
+    }
+
+    function endOpening() {
+        openingTimer.stop()
+        openingText = ""
+    }
+
+    Timer {
+        id: openingTimer
+
+        interval: 6000
+        onTriggered: explorer.endOpening()
+    }
 
     function openEntry(entry, inNewTab) {
         if (!entry)
@@ -147,9 +192,12 @@ Window {
                 currentTab.navigate(entry.path)
             return
         }
+        startOpening([entry])
         Apps.open([entry.path], explorer, error => {
-            if (error.length > 0)
+            if (error.length > 0) {
+                endOpening()
                 openWithDialog.ask(entry, error)
+            }
         })
     }
 
@@ -160,9 +208,16 @@ Window {
             return
         }
         entries.filter(entry => entry.isDir).forEach(entry => openEntry(entry, true))
-        const files = entries.filter(entry => !entry.isDir && !entry.trashId).map(entry => entry.path)
-        if (files.length > 0)
-            Apps.open(files, explorer, error => { if (error.length > 0) showToast(error) })
+        const files = entries.filter(entry => !entry.isDir && !entry.trashId)
+        if (files.length > 0) {
+            startOpening(files)
+            Apps.open(files.map(entry => entry.path), explorer, error => {
+                if (error.length > 0) {
+                    endOpening()
+                    showToast(error)
+                }
+            })
+        }
     }
 
     // "Open with": the applications of the entry's type, the default first (asked from the
@@ -173,7 +228,15 @@ Window {
                 text: app.id === defaultApp ? qsTr("%1 (default)").arg(app.name) : app.name,
                 // Through the program's icon provider, like every theme icon here (FileIcon)
                 appIcon: "image://icon/" + (app.icon || "application-x-executable") + (Explorer.darkIcons ? "?dark" : "?light"),
-                action: () => Apps.launch(app.id, [entry.path], explorer, error => { if (error.length > 0) showToast(error) })
+                action: () => {
+                    startOpening([entry], app.name)
+                    Apps.launch(app.id, [entry.path], explorer, error => {
+                        if (error.length > 0) {
+                            endOpening()
+                            showToast(error)
+                        }
+                    })
+                }
             }))
             if (items.length > 0)
                 items.push(separator)
@@ -1026,7 +1089,11 @@ Window {
         anchors.fill: parent
         z: 95
         window: explorer
-        onFailed: message => explorer.showToast(message)
+        onLaunching: (entry, appName) => explorer.startOpening([entry], appName)
+        onFailed: message => {
+            explorer.endOpening()
+            explorer.showToast(message)
+        }
     }
 
     // --- Short messages (copied, moved to the Recycle Bin, ...) ---

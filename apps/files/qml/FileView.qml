@@ -311,6 +311,7 @@ FocusScope {
                         anchors.fill: parent
                         anchors.leftMargin: Theme.spacingS
                         anchors.rightMargin: Theme.spacingS
+                        path: row.path
                         selected: row.selected
                         hovered: rowMouse.containsMouse
                         current: view.activeFocus && view.tab.currentIndex === row.index
@@ -460,8 +461,11 @@ FocusScope {
                     height: grid.cellHeight
 
                     EntryBackground {
+                        id: cellBackground
+
                         anchors.fill: parent
                         anchors.margins: 3
+                        path: cell.path
                         selected: cell.selected
                         hovered: cellMouse.containsMouse
                         current: view.activeFocus && view.tab.currentIndex === cell.index
@@ -478,6 +482,8 @@ FocusScope {
                             anchors.horizontalCenter: parent.horizontalCenter
                             iconName: Explorer.fileIcon(cell.iconName, cell.genericIconName, cell.isDir)
                             size: icons.iconSize
+                            // Opened: the icon dips and comes back with the flash
+                            scale: 1 - 0.08 * cellBackground.flash
                         }
 
                         LText {
@@ -639,6 +645,7 @@ FocusScope {
 
                             EntryBackground {
                                 anchors.fill: parent
+                                path: recentRow.key
                                 selected: home.selectedPath === recentRow.key
                                 hovered: recentMouse.containsMouse
                             }
@@ -779,11 +786,17 @@ FocusScope {
     // Building blocks
     // ========================================================================
 
-    // Hover, selection and keyboard focus of an entry
+    // Hover, selection and keyboard focus of an entry, and its flash when it is opened
     component EntryBackground: Rectangle {
+        id: entryBackground
+
         property bool selected: false
         property bool hovered: false
         property bool current: false
+        // The entry's path: it flashes when the explorer opens it (filesOpening)
+        property string path
+        // 1 at the start of the flash, 0 at rest; the icon of the icons view dips with it
+        property real flash: 0
 
         radius: Theme.radiusSmall
         color: selected ? (hovered ? Theme.selectionHover : Theme.selection)
@@ -793,6 +806,36 @@ FocusScope {
         border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.6)
 
         Behavior on color { ColorAnimation { duration: Theme.durationFast } }
+
+        // The open is taken at once (under 0.1 s), where the click was: a short flash of the
+        // accent over the selection, fading out (the application's window comes later)
+        Rectangle {
+            anchors.fill: parent
+            radius: parent.radius
+            color: Theme.accent
+            opacity: 0.3 * entryBackground.flash
+            visible: entryBackground.flash > 0
+        }
+
+        NumberAnimation {
+            id: flashAnimation
+
+            target: entryBackground
+            property: "flash"
+            from: 1
+            to: 0
+            duration: 450
+            easing.type: Easing.OutCubic
+        }
+
+        Connections {
+            target: view.explorer
+
+            function onFilesOpening(paths) {
+                if (entryBackground.path.length > 0 && paths.indexOf(entryBackground.path) >= 0)
+                    flashAnimation.restart()
+            }
+        }
     }
 
     component CellText: LText {
