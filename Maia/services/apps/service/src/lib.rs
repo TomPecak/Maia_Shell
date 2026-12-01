@@ -21,7 +21,8 @@
 //! One thread for the event loop (tokio current_thread; Cap'n Proto objects are not Send); the
 //! disk only on blocking threads.
 
-#![forbid(unsafe_code)]
+// No unsafe code, but for setsid() in a started application (launch::spawn_here)
+#![deny(unsafe_code)]
 
 pub mod apps_capnp {
     include!(concat!(env!("OUT_DIR"), "/apps_capnp.rs"));

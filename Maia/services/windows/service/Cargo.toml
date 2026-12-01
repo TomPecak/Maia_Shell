@@ -16,6 +16,8 @@ name = "maia-windows-service"
 path = "src/main.rs"
 
 [dependencies]
+# setsid() for the applications started
+libc = "0.2"
 capnp = "0.27.2"
 capnp-rpc = "0.27.1"
 futures = "0.3.34"

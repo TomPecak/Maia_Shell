@@ -555,6 +555,23 @@ fn applications_run_in_the_session_and_end_before_it() {
         }
         assert_eq!(heard.borrow().running[0], (instance, "org.example.editor.desktop".to_string(), pid));
 
+        // In a session of its own, with no controlling terminal: in this service's terminal
+        // session a process group in the background is stopped when it touches the terminal
+        // (Claude Desktop was, half started). /proc/<pid>/stat: pid comm state ppid pgrp session tty_nr
+        let ids = setup.dir.join("ids");
+        let script = format!("set -- $(cat /proc/$$/stat); echo \"$1 $5 $6 $7\" > {}", ids.display());
+        let (error, _, pid) = start_app(&client, "org.example.ids.desktop", &script, "").await;
+        assert_eq!(error, s::ErrorCode::None);
+        let start = Instant::now();
+        while std::fs::read_to_string(&ids).map(|t| t.trim().split(' ').count() < 4).unwrap_or(true) {
+            assert!(start.elapsed() < TIMEOUT, "the application did not write its ids");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let written = std::fs::read_to_string(&ids).unwrap();
+        let ids: Vec<&str> = written.trim().split(' ').collect();
+        let own = pid.to_string();
+        assert_eq!(ids, [own.as_str(), own.as_str(), own.as_str(), "0"], "pid, process group, session, terminal");
+
         // One that ends at once (it handed its files to one already running)
         let (_, quick, _) = start_app(&client, "org.example.quick.desktop", "exit 0", "").await;
         let start = Instant::now();
@@ -562,7 +579,7 @@ fn applications_run_in_the_session_and_end_before_it() {
             assert!(start.elapsed() < TIMEOUT, "the quick one did not end");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        assert_eq!(heard.borrow().ended[0], (quick, "exit code 0".to_string()));
+        assert!(heard.borrow().ended.contains(&(quick, "exit code 0".to_string())), "{:?}", heard.borrow().ended);
 
         // Not installed
         let mut request = client.service.start_app_request();

@@ -188,9 +188,16 @@ pub fn prepare(app: &DesktopEntry, items: &[String], activation_token: &str, ter
 
 /// Starts a process here, without a session (tests, outside Maia). Must run inside the tokio
 /// LocalSet of the service (the reaping task is local).
+#[allow(unsafe_code)]
 pub fn spawn_here(start: &Start) -> Result<(), String> {
     let mut command = tokio::process::Command::new(&start.command[0]);
-    command.args(&start.command[1..]).stdin(std::process::Stdio::null()).process_group(0);
+    command.args(&start.command[1..]).stdin(std::process::Stdio::null());
+    // A session of its own, without a controlling terminal (a process group in the background
+    // of one is stopped when it touches it: maia-session-service's procs.rs)
+    // SAFETY: only setsid in the child, which is async-signal-safe
+    unsafe {
+        command.pre_exec(|| if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+    }
     if !start.working_directory.is_empty() && Path::new(&start.working_directory).is_dir() {
         command.current_dir(&start.working_directory);
     }

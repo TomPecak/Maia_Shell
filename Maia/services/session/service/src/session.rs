@@ -736,7 +736,7 @@ fn start_app(session: &SessionRef, start: AppStart) -> Result<AppView, Outcome> 
         .map(std::path::PathBuf::from);
     // Applications write a lot that is of no use in the session's log
     let name = format!("app {}", start.app_id);
-    let pid = procs::spawn_in(&name, &program, &start.command[1..], &env, Output::Discard, directory.as_deref())
+    let pid = procs::spawn_in(&name, &program, &start.command[1..], &env, Output::Discard, directory.as_deref(), procs::Start::Application)
         .map_err(|error| Outcome::error(ErrorCode::Failed, format!("{program}: {error}")))?;
     let started = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

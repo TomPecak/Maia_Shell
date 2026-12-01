@@ -73,11 +73,15 @@ pub fn launch(app: &AppInfo) -> std::io::Result<()> {
     let Some((program, rest)) = args.split_first() else {
         return Err(std::io::Error::other(format!("{} has no Exec=", app.desktop_id)));
     };
-    let mut child = tokio::process::Command::new(program)
-        .args(rest)
-        .stdin(std::process::Stdio::null())
-        .process_group(0)
-        .spawn()?;
+    let mut command = tokio::process::Command::new(program);
+    command.args(rest).stdin(std::process::Stdio::null());
+    // A session of its own, without a controlling terminal (a process group in the background
+    // of one is stopped when it touches it: maia-session-service's procs.rs)
+    // SAFETY: only setsid in the child, which is async-signal-safe
+    unsafe {
+        command.pre_exec(|| if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+    }
+    let mut child = command.spawn()?;
     tokio::task::spawn_local(async move {
         let _ = child.wait().await;
     });

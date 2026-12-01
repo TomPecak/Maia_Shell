@@ -3,6 +3,12 @@
 //! - Every child runs in its own process group and gets SIGTERM when this service dies
 //!   (PR_SET_PDEATHSIG), so nothing of a session outlives it. PDEATHSIG belongs to the thread that
 //!   forked: children are started only from the main thread (the runtime is current_thread).
+//! - An application runs in a session of its own (setsid: Start::Application), with no controlling
+//!   terminal. This service has the session's virtual terminal (tty3: SDDM starts the session on
+//!   one) and its children are in its terminal session; a process group in it that is not the
+//!   foreground one is stopped by the kernel (SIGTTOU, SIGTTIN) when it touches the terminal, and
+//!   applications do (Claude Desktop, an Electron program, stopped half started: no window, only a
+//!   start from a terminal worked). Its process group stays its pid: signal_group() still ends it.
 //! - The service is a child subreaper (PR_SET_CHILD_SUBREAPER): processes orphaned inside the
 //!   session (Wayfire's [autostart] forks twice, maia-windows-service starts applications in their
 //!   own process groups) end up here, not at systemd --user, and are reaped here.
@@ -78,12 +84,22 @@ pub enum Output {
     Discard,
 }
 
-/// Starts `program` with `args` and exactly `env`; `name` marks its output in the log
-pub fn spawn(name: &str, program: &str, args: &[String], env: &Environment, output: Output) -> std::io::Result<Pid> {
-    spawn_in(name, program, args, env, output, None)
+/// What a child is to the session
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// The compositor, the shell, a service: its own process group in this service's terminal
+    /// session
+    Part,
+    /// An application: its own session too (setsid), without a controlling terminal
+    Application,
 }
 
-/// spawn() in a working directory
+/// Starts `program` with `args` and exactly `env`; `name` marks its output in the log
+pub fn spawn(name: &str, program: &str, args: &[String], env: &Environment, output: Output) -> std::io::Result<Pid> {
+    spawn_in(name, program, args, env, output, None, Start::Part)
+}
+
+/// spawn() in a working directory, as a part of the session or an application
 pub fn spawn_in(
     name: &str,
     program: &str,
@@ -91,6 +107,7 @@ pub fn spawn_in(
     env: &Environment,
     output: Output,
     directory: Option<&std::path::Path>,
+    start: Start,
 ) -> std::io::Result<Pid> {
     let mut command = Command::new(program);
     command.args(args).env_clear().envs(env).stdin(Stdio::null());
@@ -105,7 +122,12 @@ pub fn spawn_in(
     let parent = unsafe { libc::getpid() };
     unsafe {
         command.pre_exec(move || {
-            if libc::setpgid(0, 0) != 0 {
+            // setsid: a new session and process group, both its pid
+            let grouped = match start {
+                Start::Part => libc::setpgid(0, 0) == 0,
+                Start::Application => libc::setsid() >= 0,
+            };
+            if !grouped {
                 return Err(std::io::Error::last_os_error());
             }
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM, 0, 0, 0) != 0 {

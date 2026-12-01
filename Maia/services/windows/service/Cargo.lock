@@ -200,6 +200,7 @@ dependencies = [
  "capnp-rpc",
  "capnpc",
  "futures",
+ "libc",
  "tokio",
  "tokio-util",
  "wayland-client",
