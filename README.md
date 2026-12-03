@@ -195,10 +195,18 @@ cd Maia_Shell
 mkdir build
 cd build
 cmake -G Ninja ..
-(cmake -G Ninja -DCMAKE_INSTALL_PREFIX=$HOME/Maia_deploy/Maia_0.2.0 ..)
 cmake --build .
-sudo cmake --install .
+# The package: install_on_ubuntu.sh and Maia_0.2.0/ in ~/Maia_deploy
+DESTDIR="$PWD/stage" cmake --install .
+mkdir -p ~/Maia_deploy && cp -a stage/opt/Maia/. ~/Maia_deploy/
+# Installed here (or copy ~/Maia_deploy to another Ubuntu and run it there)
+sudo ~/Maia_deploy/install_on_ubuntu.sh
 ```
+
+The install prefix is `/opt/Maia/Maia_0.2.0`, where Maia runs from: the programs keep paths under
+it in themselves (their QML modules, the frontends, Maia Settings' pages, their desktop entries).
+Never build with another prefix for a package (`~/Maia_deploy` was one: Maia found its files only
+on the machine it was built on); put the package elsewhere with `DESTDIR`.
 
 
 ### Upgrade Qt version

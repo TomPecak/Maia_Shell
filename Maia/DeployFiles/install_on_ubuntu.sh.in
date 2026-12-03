@@ -74,6 +74,8 @@ if [ "${INSTALL_PACKAGES}" = 1 ]; then
     # Qt SVG image format and icon engine plugins (without them QML Image cannot load .svg files)
     sudo apt install -y qt6-svg-plugins
     sudo apt install -y qml6-module-qtquick-shapes
+    # File dialogs (QtQuick.Dialogs): Maia Settings' certificate fields of Wi-Fi networks
+    sudo apt install -y qml6-module-qtquick-dialogs
     # Wayland layer-shell QML module (org.kde.layershell): window layers and anchoring to screen edges
     sudo apt install -y --no-install-recommends --no-install-suggests qml6-module-org-kde-layershell
     # Sound of the kitchen timer in the Lumen frontend (QtMultimedia QML module and the alarm sound)

@@ -32,10 +32,15 @@ include(FeatureSummary)
 include(ECMSetupVersion)
 include(ECMSourceVersionControl)
 
-# --- Konfiguracja docelowego folderu instalacji (Maia_deploy) ---
-# Robimy to po KDEInstallDirs, aby CMake użył Twojego folderu, a nie systemowego /usr/local
+# --- Where Maia runs from: /opt/Maia/Maia_<version> ---
+# The programs keep paths under the prefix in themselves (their QML modules, the frontends, the
+# pages of Maia Settings, the Exec= of their desktop entries), so the prefix is the place Maia is
+# installed to on every machine, not the folder a package is put together in. A package is
+# installed elsewhere with DESTDIR: DESTDIR=$HOME/Maia_deploy-stage cmake --install . puts it in
+# <DESTDIR>/opt/Maia/ (install_on_ubuntu.sh and Maia_<version>/), which can be copied to any
+# Ubuntu and installed there. Set after KDEInstallDirs, which would choose /usr/local.
 if (CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
-    set(CMAKE_INSTALL_PREFIX "$ENV{HOME}/Maia_deploy/Maia_${PROJECT_VERSION}" CACHE PATH "Install path" FORCE)
+    set(CMAKE_INSTALL_PREFIX "/opt/Maia/Maia_${PROJECT_VERSION}" CACHE PATH "Install path" FORCE)
 endif()
 
 # ==============================================================================
