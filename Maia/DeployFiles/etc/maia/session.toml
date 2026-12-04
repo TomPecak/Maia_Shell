@@ -39,6 +39,11 @@
 #   stop_timeout     seconds between SIGTERM and SIGKILL at the end (default 5)
 #   test_mode        false: skipped when MAIA_SESSION_TEST=1 (the real systemd user units belong to
 #                    the real session)
+#
+# [autostart]
+#   skip             XDG autostart entries (file names without .desktop) the session never starts.
+#                    The others start once the session runs, as the XDG Autostart Specification has
+#                    them; the ones of a kde-service (`autostart` above) are left to it too.
 
 version = 1
 
@@ -91,6 +96,16 @@ compositors = ["wayfire"]
 skip_if_bus_name = "org.kde.kglobalaccel"
 unset_environment = ["XDG_SESSION_TYPE", "DISPLAY"]
 restart = "on-failure"
+
+# The session says it is KDE (XDG_CURRENT_DESKTOP=KDE: Qt takes KDE's theme, icons and dialogs), so
+# the entries of /etc/xdg/autostart meant for Plasma only (OnlyShowIn=KDE) apply to it. These are
+# parts of Plasma that Maia stands in for or has no use for, never started:
+#   org.kde.plasmashell                      Plasma's shell: Maia's shell is appMaiaServer
+#   org.kde.plasma-fallback-session-restore  brings back the windows of Plasma's last session
+#   kglobalacceld                            KWin has it built in; under Wayfire it is a process below
+#   gmenudbusmenuproxy                       the menus of GTK programs for Plasma's global menu
+[autostart]
+skip = ["org.kde.plasmashell", "org.kde.plasma-fallback-session-restore", "kglobalacceld", "gmenudbusmenuproxy"]
 
 # KDE's services that Plasma runs in its session, as systemd user units (their /etc/xdg/autostart
 # entries have X-systemd-skip=true); the autostart file only when a unit is missing (another

@@ -93,6 +93,13 @@ struct RawProcess {
     test_mode: Option<bool>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAutostart {
+    #[serde(default)]
+    skip: Vec<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawManifest {
@@ -100,6 +107,8 @@ struct RawManifest {
     compositor: BTreeMap<String, RawCompositor>,
     #[serde(default)]
     process: Vec<RawProcess>,
+    #[serde(default)]
+    autostart: RawAutostart,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -149,6 +158,17 @@ pub struct Manifest {
     pub compositors: BTreeMap<String, Compositor>,
     /// In the order of the file: the order of the start
     pub processes: Vec<Process>,
+    /// [autostart] skip: the XDG autostart entries (file names without .desktop) never started,
+    /// parts of the desktop Maia stands in for (Plasma's shell)
+    pub autostart_skip: Vec<String>,
+}
+
+impl Manifest {
+    /// The autostart entries the session leaves alone: the ones it starts itself (kind
+    /// "kde-service") and the ones it never starts ([autostart] skip)
+    pub fn autostart_parts(&self) -> Vec<String> {
+        self.processes.iter().filter_map(|p| p.autostart.clone()).chain(self.autostart_skip.iter().cloned()).collect()
+    }
 }
 
 impl Manifest {
@@ -226,7 +246,7 @@ impl Manifest {
                 name: p.name,
             });
         }
-        Ok(Manifest { compositors, processes })
+        Ok(Manifest { compositors, processes, autostart_skip: raw.autostart.skip })
     }
 }
 
@@ -271,6 +291,12 @@ mod tests {
         assert!(proxy.is_unit() && !proxy.test_mode);
         let kwallet = manifest.processes.iter().find(|p| p.name == "plasma-kwallet-pam").unwrap();
         assert!(kwallet.is_unit() && !kwallet.test_mode);
+        // The session says it is KDE: Plasma's own autostart entries are never started, and the
+        // ones of KDE's units are left to the units
+        let parts = manifest.autostart_parts();
+        for part in ["org.kde.plasmashell", "org.kde.plasma-fallback-session-restore", "kglobalacceld", "pam_kwallet_init", "polkit-kde-authentication-agent-1"] {
+            assert!(parts.iter().any(|p| p == part), "{part} in {parts:?}");
+        }
         // Only in the nested session; its shell code keeps its own $variables
         let env_file = manifest.processes.iter().find(|p| p.name == "nested-env-file").unwrap();
         assert!(env_file.runs_under("kwin-nested") && !env_file.runs_under("kwin"));

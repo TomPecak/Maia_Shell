@@ -954,7 +954,7 @@ pub async fn run(
 
     // The autostart: the entries read now (the session runs them once it runs), followed for the
     // settings; the ones session.toml starts itself are left to it
-    let parts: Vec<String> = config.manifest.processes.iter().filter_map(|p| p.autostart.clone()).collect();
+    let parts = config.manifest.autostart_parts();
     let autostart = autostart_rpc::AutostartHub::new(crate::autostart::Dirs::from_env(&config.base_env), parts).await;
     autostart_rpc::AutostartHub::watch(&autostart);
     let autostart_service = AutostartService::client(autostart.clone());

@@ -2,6 +2,8 @@
 //!
 //!   maia-session-service --compositor <name> [--without <process>]...
 //!       runs a session (the session script's phase 1 ends with exec into this)
+//!   maia-session-service --autostart
+//!       lists the XDG autostart entries and whether the session would start them (nothing starts)
 //!   maia-session-service --compositor-ready
 //!       the ready helper: run by the compositor, reports its display to the service; also
 //!       without arguments when MAIA_SESSION_HELPER=compositor-ready (Wayfire's [autostart]
@@ -33,6 +35,7 @@ use maia_session::session::{self, Config};
 
 fn usage() -> ! {
     eprintln!("usage: maia-session-service --compositor <name> [--without <process>]...\n       \
+               maia-session-service --autostart\n       \
                maia-session-service --compositor-ready");
     std::process::exit(2)
 }
@@ -67,6 +70,15 @@ fn main() -> std::process::ExitCode {
         match args[i].as_str() {
             "--compositor" => compositor = Some(args.get(i + 1).cloned().unwrap_or_else(|| usage())),
             "--without" => without.push(args.get(i + 1).cloned().unwrap_or_else(|| usage())),
+            "--autostart" => {
+                return match list_autostart() {
+                    Ok(()) => std::process::ExitCode::SUCCESS,
+                    Err(error) => {
+                        eprintln!("maia-session-service: {error}");
+                        std::process::ExitCode::FAILURE
+                    }
+                };
+            }
             "--version" => {
                 println!("maia-session-service {}", env!("CARGO_PKG_VERSION"));
                 return std::process::ExitCode::SUCCESS;
@@ -131,7 +143,8 @@ fn bind(path: &Path) -> std::io::Result<tokio::net::UnixListener> {
     tokio::net::UnixListener::bind(path)
 }
 
-async fn run(compositor: String, without: Vec<String>) -> Result<i32, Box<dyn std::error::Error>> {
+/// The environment with what session.toml may use (also for the children), session.toml and its path
+fn load() -> Result<(Environment, Manifest, PathBuf), Box<dyn std::error::Error>> {
     let program = std::env::current_exe()?;
     let mut env: Environment = std::env::vars().collect();
 
@@ -166,6 +179,37 @@ async fn run(compositor: String, without: Vec<String>) -> Result<i32, Box<dyn st
         .unwrap_or_else(|| PathBuf::from(&prefix).join("etc/maia/session.toml"));
     let lookup = |name: &str| env.get(name).cloned();
     let manifest = Manifest::load(&manifest_path, &lookup)?;
+    Ok((env, manifest, manifest_path))
+}
+
+/// --autostart: what this session would start at login (nothing is started)
+fn list_autostart() -> Result<(), Box<dyn std::error::Error>> {
+    let (env, manifest, _) = load()?;
+    let dirs = maia_session::autostart::Dirs::from_env(&env);
+    let entries = maia_session::autostart::scan(&dirs, &manifest.autostart_parts());
+    for entry in &entries {
+        let why = if entry.starts() {
+            "starts"
+        } else if entry.part_of_session {
+            "Maia's part"
+        } else if !entry.enabled {
+            "off"
+        } else if !entry.applies_here {
+            "not here"
+        } else if !entry.condition {
+            "its setting off"
+        } else {
+            "not started"
+        };
+        println!("{why:<16} {:<48} {}", entry.id, entry.command.join(" "));
+    }
+    Ok(())
+}
+
+async fn run(compositor: String, without: Vec<String>) -> Result<i32, Box<dyn std::error::Error>> {
+    let (env, manifest, manifest_path) = load()?;
+    let program = std::env::current_exe()?;
+    let version = env.get("MAIA_VERSION").cloned().unwrap_or_default();
     let compositor_spec = manifest
         .compositors
         .get(&compositor)

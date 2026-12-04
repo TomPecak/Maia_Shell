@@ -24,6 +24,9 @@ const ENABLED_KEY: &str = "X-GNOME-Autostart-enabled";
 const DELAY_KEY: &str = "X-GNOME-Autostart-Delay";
 /// The longest wait an entry may ask for
 const MAX_DELAY: Duration = Duration::from_secs(60);
+/// KDE's key: "<rc file>:<group>:<key>:<default>", the entry starts only while that setting of its
+/// program is true (baloo_file: "baloofilerc:Basic Settings:Indexing-Enabled:true")
+const KDE_CONDITION_KEY: &str = "X-KDE-autostart-condition";
 
 /// Where the entries are, and what decides whether they start here
 #[derive(Clone, Debug)]
@@ -101,6 +104,8 @@ pub struct Entry {
     pub part_of_session: bool,
     /// Terminal=true: not started (no terminal at login)
     pub terminal: bool,
+    /// X-KDE-autostart-condition: its program's own setting lets it start
+    pub condition: bool,
     /// The program and its arguments, the field codes for files left out
     pub command: Vec<String>,
     /// Path=
@@ -112,7 +117,7 @@ pub struct Entry {
 impl Entry {
     /// Started at the login of this session
     pub fn starts(&self) -> bool {
-        self.enabled && self.applies_here && !self.part_of_session && !self.terminal && !self.command.is_empty()
+        self.enabled && self.applies_here && self.condition && !self.part_of_session && !self.terminal && !self.command.is_empty()
     }
 }
 
@@ -210,10 +215,47 @@ fn entry_of(dirs: &Dirs, id: String, desktop: DesktopEntry, origin: Origin, hidd
         applies_here: desktop.shown_in(&dirs.desktops) && installed,
         part_of_session: part_of_session.iter().any(|p| p == stem),
         terminal: desktop.terminal,
+        condition: desktop.extra.get(KDE_CONDITION_KEY).is_none_or(|c| kde_condition(dirs, c)),
         working_directory: desktop.path.clone(),
         delay,
         id,
     }
+}
+
+/// A setting of KConfig ("baloofilerc:Basic Settings:Indexing-Enabled:true"): the user's file before
+/// the system's, the default when neither has it
+fn kde_condition(dirs: &Dirs, condition: &str) -> bool {
+    let parts: Vec<&str> = condition.split(':').collect();
+    let [file, group, key, default] = parts[..] else { return true };
+    let is_true = |value: &str| matches!(value.trim().to_lowercase().as_str(), "true" | "on" | "yes" | "1");
+    let config_dirs = std::iter::once(&dirs.user).chain(dirs.system.iter()).filter_map(|d| d.parent());
+    for dir in config_dirs {
+        let Ok(text) = std::fs::read_to_string(dir.join(file)) else { continue };
+        if let Some(value) = kconfig_value(&text, group, key) {
+            return is_true(&value);
+        }
+    }
+    is_true(default)
+}
+
+/// key=value of [group] in a KConfig file (key[$e] and other flags read as the key)
+fn kconfig_value(text: &str, group: &str, key: &str) -> Option<String> {
+    let header = format!("[{group}]");
+    let mut in_group = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_group = line == header;
+        } else if in_group {
+            if let Some((k, v)) = line.split_once('=') {
+                let k = k.trim();
+                let k = k.split_once('[').map_or(k, |(name, _)| name);
+                if k == key {
+                    return Some(v.trim().to_string());
+                }
+            }
+        }
+    }
+    None
 }
 
 // --- Changes (the user's directory only) ---
@@ -483,6 +525,25 @@ mod tests {
         assert!(by_id(&entries, "console.desktop").terminal);
         let later = by_id(&entries, "later.desktop");
         assert_eq!((later.delay, later.working_directory.as_str()), (MAX_DELAY, "/tmp"));
+    }
+
+    #[test]
+    fn kde_conditions() {
+        let tree = Tree::new("conditions");
+        let condition = |name: &str, default: &str| format!("X-KDE-autostart-condition={name}rc:Basic Settings:Indexing-Enabled:{default}\n");
+        tree.file("xdg/autostart/default-on.desktop", &app("DefaultOn", &condition("none", "true")));
+        tree.file("xdg/autostart/default-off.desktop", &app("DefaultOff", &condition("none", "false")));
+        tree.file("xdg/autostart/user-off.desktop", &app("UserOff", &condition("indexer", "true")));
+        tree.file("xdg/autostart/system-on.desktop", &app("SystemOn", &condition("backup", "false")));
+        // The user's setting before the system's
+        tree.file("config/indexerrc", "[Other]\nIndexing-Enabled=true\n[Basic Settings]\nIndexing-Enabled[$e]=false\n");
+        tree.file("xdg/indexerrc", "[Basic Settings]\nIndexing-Enabled=true\n");
+        tree.file("xdg/backuprc", "[Basic Settings]\nIndexing-Enabled = true\n");
+        let entries = scan(&tree.dirs(), &[]);
+        let starting: Vec<&str> = entries.iter().filter(|e| e.starts()).map(|e| e.id.as_str()).collect();
+        assert_eq!(starting, ["default-on.desktop", "system-on.desktop"]);
+        // Turned on in the list: its own setting decides, as in Plasma
+        assert!(by_id(&entries, "user-off.desktop").enabled);
     }
 
     #[test]
