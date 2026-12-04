@@ -1,0 +1,12 @@
+{
+    "id": "autostart",
+    "name": "Startup Apps",
+    "description": "Apps that start when you sign in",
+    "description[pl]": "Aplikacje uruchamiane po zalogowaniu",
+    "icon": "system-run-symbolic",
+    "order": 65,
+    "main": "AutostartPage.qml",
+    "formFactors": ["desktop"],
+    "keywords": ["startup", "autostart", "login", "sign in", "boot", "start", "launch", "applications", "apps", "background"],
+    "keywords[pl]": ["autostart", "uruchamianie", "start", "logowanie", "zalogowanie", "rozruch", "aplikacje", "programy", "w tle"]
+}

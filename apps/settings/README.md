@@ -88,6 +88,24 @@ A whole card toggles its switch, as GNOME's switch rows do. GNOME's page per app
 banners, content) is left out for now. The lock screen setting is there before any shell has a lock
 screen: the shells read it from `Maia.Notifications.Center` when they get one.
 
+## The Startup Apps page
+
+`pages/autostart/`, on `Maia.Autostart` (the autostart of maia-session-service) and `Maia.Apps`,
+laid out like Windows 11's Apps › Startup and GNOME Tweaks' Startup Applications:
+
+| Part | Shows |
+|---|---|
+| (first) | "Changes apply the next time you sign in", once above the list |
+| Apps that start when you sign in | Each XDG autostart entry for this desktop, sorted by name, with its switch; "Add app" by the group's title; a trash button on the user's own entries |
+| `AddAppDialog.qml` | The installed applications with a search (the focus in it: a few letters and Enter); the ones that start already are marked and cannot be chosen |
+
+The choices are the files of `~/.config/autostart`, as the XDG Autostart Specification has them, so
+KDE and GNOME read the same ones: a system entry is turned off by the user's copy with
+`Hidden=true`, never removed (it would come back with the next update); the user's own entries are
+removed with an "Undo" message, as Wi-Fi's Forget. A switch shows its new state at once. The
+entries Maia starts itself (polkit agent, kwallet…) and the ones for other desktops only are not
+shown.
+
 ## Testing
 
 Offscreen with the fake network service, a screenshot and an action:
@@ -104,7 +122,10 @@ Actions of the Wi-Fi page: `hidden`, `enterprise`, `hotspot`, `hotspot-on`, `sha
 (`MAIA_POWER_BACKEND=fake MAIA_POWER_SOCKET=...`): actions `hold` (an application holds
 Performance) and `end` (scrolled to the end). The Notifications page with a private service:
 `MAIA_NOTIFICATIONS_DBUS=0 MAIA_NOTIFICATIONS_SETTINGS=<a test file> MAIA_NOTIFICATIONS_SETTINGS_SOCKET=...
-maia-notifications-service` (and the same socket for maia-settings); `QT_QPA_PLATFORMTHEME=kde`
+maia-notifications-service` (and the same socket for maia-settings); the Startup Apps page next to
+test services (a home of their own, `tests/with-*.sh`, without the session's `MAIA_*` variables):
+`tests/with-apps-service.sh <maia-apps-service> tests/with-session-service.sh <maia-session-service>
+maia-settings --page autostart --screenshot startup.png`; `QT_QPA_PLATFORMTHEME=kde`
 for the applications' icons offscreen. `QML_IMPORT_PATH` comes before the installation's
 modules, so a build's `Maia.*` modules can be tried with an installed Maia. Use an isolated `XDG_CONFIG_HOME`; never the real NetworkManager for
 actions.
