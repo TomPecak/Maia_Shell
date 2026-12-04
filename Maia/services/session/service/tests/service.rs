@@ -17,6 +17,7 @@ use futures::AsyncReadExt;
 use tokio_util::compat::TokioAsyncReadCompatExt;
 
 use maia_session::session_capnp::{self as s, session_listener, session_service};
+use maia_session::autostart_capnp::{self as a, autostart, entries_listener};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -65,10 +66,21 @@ struct Setup {
 impl Setup {
     /// A session with these [[process]] entries ("%P" stands for the fake process script, "%L" for the log)
     fn start(processes: &str, compositor_extra: &str, env: &[(&str, &str)]) -> Setup {
+        Setup::start_prepared(processes, compositor_extra, env, |_| Vec::new())
+    }
+
+    /// As start; `prepare` fills the test's directory first and gives more variables
+    fn start_prepared(
+        processes: &str,
+        compositor_extra: &str,
+        env: &[(&str, &str)],
+        prepare: impl FnOnce(&Path) -> Vec<(String, String)>,
+    ) -> Setup {
         // Short: AF_UNIX paths are limited to about 108 bytes
         let dir = PathBuf::from(format!("/tmp/mst-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let prepared = prepare(&dir);
         let compositor = dir.join("compositor.sh");
         let process = dir.join("process.sh");
         let autostart = compositor_extra.contains("ready = \"autostart\"");
@@ -104,6 +116,9 @@ impl Setup {
             .stdout(Stdio::null())
             .stderr(std::fs::File::create(dir.join("service.log")).unwrap());
         for (name, value) in env {
+            command.env(name, value);
+        }
+        for (name, value) in prepared {
             command.env(name, value);
         }
         let service = command.spawn().expect("the service");
@@ -597,4 +612,226 @@ fn applications_run_in_the_session_and_end_before_it() {
     let at = |e: &str| events.iter().position(|x| x == e).unwrap_or_else(|| panic!("{events:?}"));
     // The application first, while the shell and the compositor still run
     assert!(at("stop app") < at("stop shell") && at("stop shell") < at("stop compositor"), "{events:?}");
+}
+
+// --- The autostart ---
+
+/// What an autostart listener heard last: (id, origin, enabled, applies here) by name
+#[derive(Default)]
+struct AutostartHeard {
+    lists: u32,
+    entries: Vec<(String, a::Origin, bool, bool)>,
+}
+
+struct AutostartListener(Rc<RefCell<AutostartHeard>>);
+
+impl entries_listener::Server for AutostartListener {
+    async fn entries(self: Rc<Self>, params: entries_listener::EntriesParams, _: entries_listener::EntriesResults) -> Result<(), capnp::Error> {
+        let mut entries = Vec::new();
+        for entry in params.get()?.get_entries()? {
+            entries.push((entry.get_id()?.to_string()?, entry.get_origin()?, entry.get_enabled(), entry.get_applies_here()));
+        }
+        let mut heard = self.0.borrow_mut();
+        heard.lists += 1;
+        heard.entries = entries;
+        Ok(())
+    }
+}
+
+async fn connect_autostart(socket: &Path) -> autostart::Client {
+    let start = Instant::now();
+    let stream = loop {
+        match tokio::net::UnixStream::connect(socket).await {
+            Ok(stream) => break stream,
+            Err(_) if start.elapsed() < TIMEOUT => tokio::time::sleep(Duration::from_millis(20)).await,
+            Err(error) => panic!("{}: {error}", socket.display()),
+        }
+    };
+    let (reader, writer) = stream.compat().split();
+    let network = Box::new(twoparty::VatNetwork::new(
+        futures::io::BufReader::new(reader),
+        futures::io::BufWriter::new(writer),
+        rpc_twoparty_capnp::Side::Client,
+        Default::default(),
+    ));
+    let mut rpc_system = RpcSystem::new(network, None);
+    let service: autostart::Client = rpc_system.bootstrap(rpc_twoparty_capnp::Side::Server);
+    tokio::task::spawn_local(async move {
+        let _ = rpc_system.await;
+    });
+    service
+}
+
+async fn wait_heard<F: Fn(&AutostartHeard) -> bool>(heard: &Rc<RefCell<AutostartHeard>>, what: &str, condition: F) {
+    let start = Instant::now();
+    while !condition(&heard.borrow()) {
+        assert!(start.elapsed() < TIMEOUT, "waiting for {what}: {:?}", heard.borrow().entries);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn entry_of(heard: &AutostartHeard, id: &str) -> Option<(a::Origin, bool, bool)> {
+    heard.entries.iter().find(|e| e.0 == id).map(|e| (e.1, e.2, e.3))
+}
+
+async fn set_enabled(client: &autostart::Client, id: &str, enabled: bool) -> a::ErrorCode {
+    let mut request = client.set_enabled_request();
+    request.get().set_id(id);
+    request.get().set_enabled(enabled);
+    let reply = request.send().promise.await.unwrap();
+    reply.get().unwrap().get_result().unwrap().get_error().unwrap()
+}
+
+async fn remove(client: &autostart::Client, id: &str) -> a::ErrorCode {
+    let mut request = client.remove_request();
+    request.get().set_id(id);
+    let reply = request.send().promise.await.unwrap();
+    reply.get().unwrap().get_result().unwrap().get_error().unwrap()
+}
+
+/// An entry that writes "auto <name>" into the log; `run`: stays until SIGTERM ("stop <name>")
+fn autostart_entry(name: &str, log: &Path, run: bool, extra: &str) -> String {
+    let script = if run {
+        format!("echo auto {name} >> {log}; trap 'echo stop {name} >> {log}; exit 0' TERM; while :; do sleep 0.05; done", log = log.display())
+    } else {
+        format!("echo auto {name} >> {log}", log = log.display())
+    };
+    format!("[Desktop Entry]\nType=Application\nName={name}\nExec=sh -c \"{script}\"\n{extra}")
+}
+
+#[test]
+fn autostart_entries_start_at_login_and_change_over_the_socket() {
+    let processes = [process("shell", "shell", "run", "restart = \"always\"")].concat();
+    let mut setup = Setup::start_prepared(&processes, "", &[("MAIA_SESSION_AUTOSTART", "1"), ("XDG_CURRENT_DESKTOP", "Maia")], |dir| {
+        let log = dir.join("log");
+        let (user, system, data) = (dir.join("config/autostart"), dir.join("xdg/autostart"), dir.join("share/applications"));
+        for d in [&user, &system, &data] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let write = |path: PathBuf, text: String| std::fs::write(path, text).unwrap();
+        write(system.join("sys.desktop"), autostart_entry("sys", &log, false, ""));
+        write(system.join("gnome.desktop"), autostart_entry("gnome", &log, false, "OnlyShowIn=GNOME;\n"));
+        write(system.join("off.desktop"), autostart_entry("off", &log, false, "X-GNOME-Autostart-enabled=false\n"));
+        write(system.join("hidden.desktop"), autostart_entry("hidden", &log, false, ""));
+        write(user.join("hidden.desktop"), "[Desktop Entry]\nHidden=true\n".into());
+        write(system.join("later.desktop"), autostart_entry("later", &log, false, "X-GNOME-Autostart-Delay=1\n"));
+        write(user.join("mine.desktop"), autostart_entry("mine", &log, true, ""));
+        write(data.join("org.example.app.desktop"), autostart_entry("app", &log, false, ""));
+        let path = |p: &Path| p.display().to_string();
+        vec![
+            ("XDG_CONFIG_HOME".into(), path(&dir.join("config"))),
+            ("XDG_CONFIG_DIRS".into(), path(&dir.join("xdg"))),
+            ("XDG_DATA_HOME".into(), path(&dir.join("share"))),
+            ("XDG_DATA_DIRS".into(), path(&dir.join("nothing"))),
+        ]
+    });
+    let user = setup.dir.join("config/autostart");
+    local(async {
+        let client = connect(&setup.socket()).await;
+        client.running().await;
+
+        // At login: the ones that apply here, the delayed one a second later
+        setup.wait_log("auto sys");
+        setup.wait_log("auto mine");
+        setup.wait_log("auto later");
+        let log = setup.log();
+        for never in ["auto gnome", "auto off", "auto hidden", "auto app"] {
+            assert!(!log.iter().any(|l| l == never), "{never} in {log:?}");
+        }
+
+        // The list, sorted by name
+        let service = connect_autostart(&setup.dir.join("a.sock")).await;
+        let heard = Rc::new(RefCell::new(AutostartHeard::default()));
+        let mut request = service.watch_request();
+        request.get().set_listener(capnp_rpc::new_client(AutostartListener(heard.clone())));
+        let _subscription = request.send().promise.await.unwrap();
+        wait_heard(&heard, "the list", |h| h.lists > 0).await;
+        {
+            let h = heard.borrow();
+            let ids: Vec<&str> = h.entries.iter().map(|e| e.0.as_str()).collect();
+            assert_eq!(ids, ["gnome.desktop", "hidden.desktop", "later.desktop", "mine.desktop", "off.desktop", "sys.desktop"]);
+            assert_eq!(entry_of(&h, "sys.desktop"), Some((a::Origin::System, true, true)));
+            assert_eq!(entry_of(&h, "gnome.desktop"), Some((a::Origin::System, true, false)));
+            assert_eq!(entry_of(&h, "off.desktop"), Some((a::Origin::System, false, true)));
+            assert_eq!(entry_of(&h, "hidden.desktop"), Some((a::Origin::Changed, false, true)));
+            assert_eq!(entry_of(&h, "mine.desktop"), Some((a::Origin::User, true, true)));
+        }
+
+        // A system entry turned off: a copy of the user's, Hidden; on again
+        assert_eq!(set_enabled(&service, "sys.desktop", false).await, a::ErrorCode::None);
+        wait_heard(&heard, "sys off", |h| entry_of(h, "sys.desktop") == Some((a::Origin::Changed, false, true))).await;
+        assert!(std::fs::read_to_string(user.join("sys.desktop")).unwrap().contains("Hidden=true"));
+        assert_eq!(set_enabled(&service, "sys.desktop", true).await, a::ErrorCode::None);
+        wait_heard(&heard, "sys on", |h| entry_of(h, "sys.desktop").is_some_and(|e| e.1)).await;
+        // Hidden only by the user: on again is the system's entry as it is
+        assert_eq!(set_enabled(&service, "hidden.desktop", true).await, a::ErrorCode::None);
+        wait_heard(&heard, "hidden on", |h| entry_of(h, "hidden.desktop") == Some((a::Origin::System, true, true))).await;
+        assert!(!user.join("hidden.desktop").exists());
+        // Turned off by its X-GNOME key: on
+        assert_eq!(set_enabled(&service, "off.desktop", true).await, a::ErrorCode::None);
+        wait_heard(&heard, "off on", |h| entry_of(h, "off.desktop") == Some((a::Origin::Changed, true, true))).await;
+        assert_eq!(set_enabled(&service, "nothing.desktop", true).await, a::ErrorCode::NotFound);
+
+        // An application added, then removed; a system entry can only be turned off
+        let mut request = service.add_application_request();
+        request.get().set_application("org.example.app.desktop");
+        let reply = request.send().promise.await.unwrap();
+        assert_eq!(reply.get().unwrap().get_result().unwrap().get_error().unwrap(), a::ErrorCode::None);
+        assert_eq!(reply.get().unwrap().get_id().unwrap().to_str().unwrap(), "org.example.app.desktop");
+        wait_heard(&heard, "the application", |h| entry_of(h, "org.example.app.desktop") == Some((a::Origin::User, true, true))).await;
+        let mut request = service.add_application_request();
+        request.get().set_application("org.example.missing.desktop");
+        let reply = request.send().promise.await.unwrap();
+        assert_eq!(reply.get().unwrap().get_result().unwrap().get_error().unwrap(), a::ErrorCode::NotFound);
+        assert_eq!(remove(&service, "org.example.app.desktop").await, a::ErrorCode::None);
+        wait_heard(&heard, "the application gone", |h| entry_of(h, "org.example.app.desktop").is_none()).await;
+        assert_eq!(remove(&service, "sys.desktop").await, a::ErrorCode::NotAllowed);
+
+        // Written by another program: seen through inotify
+        std::fs::write(user.join("outside.desktop"), autostart_entry("outside", &setup.dir.join("log"), false, "")).unwrap();
+        wait_heard(&heard, "the outside entry", |h| entry_of(h, "outside.desktop") == Some((a::Origin::User, true, true))).await;
+        std::fs::remove_file(user.join("outside.desktop")).unwrap();
+        wait_heard(&heard, "the outside entry gone", |h| entry_of(h, "outside.desktop").is_none()).await;
+
+        assert_eq!(client.logout().await, s::ErrorCode::None);
+    });
+    assert_eq!(setup.wait_exit(), 0);
+    let events = setup.events();
+    let at = |e: &str| events.iter().position(|x| x == e).unwrap_or_else(|| panic!("{events:?}"));
+    // An autostart entry is an application of the session: it ends before the shell
+    assert!(at("stop mine") < at("stop shell"), "{events:?}");
+    // Changes apply from the next login: nothing more started
+    assert!(!setup.log().iter().any(|l| l == "auto app" || l == "auto outside"), "{:?}", setup.log());
+}
+
+#[test]
+fn a_test_session_runs_no_autostart() {
+    let processes = [process("shell", "shell", "run", "")].concat();
+    let setup = Setup::start_prepared(&processes, "", &[], |dir| {
+        let user = dir.join("config/autostart");
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::write(user.join("mine.desktop"), autostart_entry("mine", &dir.join("log"), false, "")).unwrap();
+        // The system's autostart directory is not there yet
+        std::fs::create_dir_all(dir.join("xdg")).unwrap();
+        vec![("XDG_CONFIG_HOME".into(), dir.join("config").display().to_string()), ("XDG_CONFIG_DIRS".into(), dir.join("xdg").display().to_string())]
+    });
+    local(async {
+        let client = connect(&setup.socket()).await;
+        client.running().await;
+        // Its socket still answers: the settings can be changed
+        let service = connect_autostart(&setup.dir.join("a.sock")).await;
+        let heard = Rc::new(RefCell::new(AutostartHeard::default()));
+        let mut request = service.watch_request();
+        request.get().set_listener(capnp_rpc::new_client(AutostartListener(heard.clone())));
+        let _subscription = request.send().promise.await.unwrap();
+        wait_heard(&heard, "the list", |h| h.entries.len() == 1).await;
+        // A directory made later is followed through its parent
+        let system = setup.dir.join("xdg/autostart");
+        std::fs::create_dir(&system).unwrap();
+        std::fs::write(system.join("late.desktop"), autostart_entry("late", &setup.dir.join("log"), false, "")).unwrap();
+        wait_heard(&heard, "the late entry", |h| entry_of(h, "late.desktop").is_some()).await;
+        std::fs::write(system.join("later.desktop"), autostart_entry("later", &setup.dir.join("log"), false, "")).unwrap();
+        wait_heard(&heard, "the later entry", |h| entry_of(h, "later.desktop").is_some()).await;
+    });
+    assert!(!setup.log().iter().any(|l| l == "auto mine"), "{:?}", setup.log());
 }
