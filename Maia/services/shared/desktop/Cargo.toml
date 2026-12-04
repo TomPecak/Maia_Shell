@@ -1,0 +1,9 @@
+[package]
+name = "maia-desktop"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+description = "Desktop entries (.desktop files) for Maia's services: parsing, Exec= and its field codes"
+publish = false
+
+[dependencies]

@@ -240,12 +240,17 @@ dependencies = [
  "capnpc",
  "futures",
  "libc",
+ "maia-desktop",
  "maia-mime",
  "notify",
  "serde_json",
  "tokio",
  "tokio-util",
 ]
+
+[[package]]
+name = "maia-desktop"
+version = "0.1.0"
 
 [[package]]
 name = "maia-mime"

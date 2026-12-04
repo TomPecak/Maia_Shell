@@ -16,45 +16,8 @@ use std::path::{Path, PathBuf};
 
 use crate::desktop::DesktopEntry;
 
-/// Splits Exec= into words (quoting rules of the specification)
-pub fn split_exec(exec: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut word = String::new();
-    let mut in_word = false;
-    let mut chars = exec.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => {
-                in_word = true;
-                while let Some(q) = chars.next() {
-                    match q {
-                        '"' => break,
-                        '\\' => {
-                            if let Some(escaped) = chars.next() {
-                                word.push(escaped);
-                            }
-                        }
-                        other => word.push(other),
-                    }
-                }
-            }
-            ' ' | '\t' => {
-                if in_word {
-                    words.push(std::mem::take(&mut word));
-                    in_word = false;
-                }
-            }
-            other => {
-                in_word = true;
-                word.push(other);
-            }
-        }
-    }
-    if in_word {
-        words.push(word);
-    }
-    words
-}
+/// The words of Exec= (shared with the session service)
+pub use maia_desktop::split_exec;
 
 /// A local path of a file URL or a path ("file:///a%20b" → "/a b"); None for other URLs
 pub fn local_path(uri: &str) -> Option<String> {

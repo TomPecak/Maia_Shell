@@ -28,6 +28,8 @@ notify = "8.2.0"
 serde_json = "1"
 # shared-mime-info (Maia/services/shared/mime): the types of files and their parents
 maia-mime = { path = "../../shared/mime" }
+# Desktop entries (Maia/services/shared/desktop), the same parser as the session service's
+maia-desktop = { path = "../../shared/desktop" }
 
 [build-dependencies]
 capnpc = "0.27.0"
