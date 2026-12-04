@@ -117,6 +117,8 @@ export MAIA_NESTED_STAGE=inside_dbus
 export MAIA_NESTED_SOCKET="${MAIA_NESTED_SOCKET:-wayland-maia-dev}"
 # Gniazdo usługi sesji z nazwą zagnieżdżonego ekranu: XDG_SESSION_ID jest to samo co w głównej sesji
 export MAIA_SESSION_SOCKET="${XDG_RUNTIME_DIR:-/tmp}/maia/session-${MAIA_NESTED_SOCKET}.sock"
+# Tak samo gniazdo ustawień autostartu (główna sesja przekazuje swoje w MAIA_AUTOSTART_SOCKET)
+export MAIA_AUTOSTART_SOCKET="${XDG_RUNTIME_DIR:-/tmp}/maia/autostart-${MAIA_NESTED_SOCKET}.sock"
 # Restart, wyłączenie i uśpienie z Mai poszłyby do systemd-logind prawdziwej maszyny: atrapa
 export MAIA_SESSION_BACKEND="${MAIA_SESSION_BACKEND:-fake}"
 # Usługi KDE (systemd --user) należą do głównej sesji: nie uruchamiamy ich

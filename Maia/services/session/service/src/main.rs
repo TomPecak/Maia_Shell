@@ -11,6 +11,12 @@
 //!   MAIA_SESSION_MANIFEST  session.toml to read; default <prefix>/etc/maia/session.toml, where
 //!                          <prefix> is the directory above the one of this program (libexec)
 //!   MAIA_SESSION_SOCKET    the socket; default $XDG_RUNTIME_DIR/maia/session-$XDG_SESSION_ID.sock
+//!   MAIA_AUTOSTART_SOCKET  the socket of the autostart's settings (autostart.capnp); default next
+//!                          to the session's: …/autostart-$XDG_SESSION_ID.sock for
+//!                          …/session-$XDG_SESSION_ID.sock, …/<name>-autostart.sock for another
+//!                          (a test, a nested session: never the real session's)
+//!   MAIA_SESSION_AUTOSTART=1  the autostart entries start also in test mode (a test with its own
+//!                          $XDG_CONFIG_HOME and $XDG_CONFIG_DIRS)
 //!   MAIA_SESSION_BACKEND   "logind" (default) or "fake" (nothing reaches the machine)
 //!   MAIA_SESSION_TEST=1    a test next to a real session: no systemd --user units, no
 //!                          export of the environment to systemd
@@ -86,8 +92,9 @@ fn prefix_of(program: &Path) -> Option<PathBuf> {
     program.parent()?.parent().map(Path::to_path_buf)
 }
 
-fn socket_path(env: &Environment) -> PathBuf {
-    if let Some(path) = env.get("MAIA_SESSION_SOCKET").filter(|p| !p.is_empty()) {
+/// The socket `name` ("session"): $<variable>, else $XDG_RUNTIME_DIR/maia/<name>-<session id>.sock
+fn socket_path(env: &Environment, variable: &str, name: &str) -> PathBuf {
+    if let Some(path) = env.get(variable).filter(|p| !p.is_empty()) {
         return PathBuf::from(path);
     }
     let runtime = env.get("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
@@ -96,7 +103,17 @@ fn socket_path(env: &Environment) -> PathBuf {
         .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()))
         .cloned()
         .unwrap_or_else(|| format!("pid{}", std::process::id()));
-    runtime.join("maia").join(format!("session-{id}.sock"))
+    runtime.join("maia").join(format!("{name}-{id}.sock"))
+}
+
+/// The autostart's socket next to the session's
+fn autostart_socket_next_to(session: &Path) -> PathBuf {
+    let name = session.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let own = match name.strip_prefix("session-") {
+        Some(rest) => format!("autostart-{rest}"),
+        None => format!("{}-autostart.sock", name.strip_suffix(".sock").unwrap_or(&name)),
+    };
+    session.with_file_name(own)
 }
 
 /// Takes over the socket path, unless another session service still answers there
@@ -156,11 +173,19 @@ async fn run(compositor: String, without: Vec<String>) -> Result<i32, Box<dyn st
         .ok_or_else(|| format!("{}: no [compositor.{compositor}]", manifest_path.display()))?;
 
     procs::become_subreaper()?;
-    let socket = socket_path(&env);
+    let socket = socket_path(&env, "MAIA_SESSION_SOCKET", "session");
     let listener = bind(&socket)?;
     let socket_inode = std::fs::metadata(&socket)?.ino();
+    let autostart_socket = env
+        .get("MAIA_AUTOSTART_SOCKET")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| autostart_socket_next_to(&socket));
+    let autostart_listener = bind(&autostart_socket)?;
+    let autostart_inode = std::fs::metadata(&autostart_socket)?.ino();
 
     let test_mode = env.get("MAIA_SESSION_TEST").is_some_and(|v| v == "1");
+    let autostart = !test_mode || env.get("MAIA_SESSION_AUTOSTART").is_some_and(|v| v == "1");
     let backend = env.get("MAIA_SESSION_BACKEND").cloned().unwrap_or_else(|| maia_session::power::LOGIND.into());
     eprintln!(
         "maia-session-service {} (Maia {version}, {compositor}, {backend}{}) serves {}; reads {}",
@@ -182,14 +207,20 @@ async fn run(compositor: String, without: Vec<String>) -> Result<i32, Box<dyn st
         test_mode,
         without,
         socket_path: socket.clone(),
+        autostart_socket: autostart_socket.clone(),
+        autostart,
         ready_command: session::ready_command(&program.display().to_string()),
         program: program.display().to_string(),
         base_env: env,
     };
-    let code = session::run(config, listener, hub, &backend).await;
+    let code = session::run(config, listener, autostart_listener, hub, &backend).await;
 
+    // Removed only while still ours (not of a newer instance)
     if std::fs::metadata(&socket).map(|m| m.ino()).ok() == Some(socket_inode) {
         let _ = std::fs::remove_file(&socket);
+    }
+    if std::fs::metadata(&autostart_socket).map(|m| m.ino()).ok() == Some(autostart_inode) {
+        let _ = std::fs::remove_file(&autostart_socket);
     }
     Ok(code)
 }

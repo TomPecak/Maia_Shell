@@ -71,6 +71,8 @@ void TestSession::initTestCase()
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("MAIA_SESSION_MANIFEST"), dir + QStringLiteral("/session.toml"));
     env.insert(QStringLiteral("MAIA_SESSION_SOCKET"), socket);
+    // Never the autostart socket of the session this test runs in
+    env.insert(QStringLiteral("MAIA_AUTOSTART_SOCKET"), dir + QStringLiteral("/a.sock"));
     env.insert(QStringLiteral("MAIA_SESSION_BACKEND"), QStringLiteral("fake"));
     // Every power action fails, as when the user cancels the administrator's password
     env.insert(QStringLiteral("MAIA_SESSION_FAKE_LOGIND"), QStringLiteral("deny"));

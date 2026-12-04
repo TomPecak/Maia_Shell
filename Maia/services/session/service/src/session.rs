@@ -5,7 +5,9 @@
 //!              ──► the processes of session.toml in their order ──► running
 //!   running    a child ends ──► policy.rs: start it again after a wait, give up, or end the session
 //!              the compositor ends ──► the session ends
-//!   end        the shell ──► the other children ──► KDE's units ──► the compositor ──► exit
+//!              ──► the autostart entries (autostart.rs), each after its delay
+//!   end        the applications (also the autostart's) ──► the shell ──► the other children
+//!              ──► KDE's units ──► the compositor ──► exit
 //! ```
 //!
 //! Everything happens in one thread: the event loop (`run`) handles one Event at a time, and the
@@ -22,6 +24,7 @@ use futures::future::join_all;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::autostart_rpc::{self, AutostartHubRef, AutostartService};
 use crate::manifest::{Compositor, GiveUpAction, Manifest, Process, Ready, Restart};
 use crate::model::{AppStart, AppView, ChildKind, ChildState, ChildView, EndAction, Ending, ErrorCode, Initiator, Outcome, Request, State};
 use crate::policy::{Decision, History};
@@ -34,11 +37,11 @@ use crate::rpc::{self, Hub, HubRef, SessionService};
 pub const DISPLAY_VARIABLES: [&str; 4] = ["WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY", "WAYFIRE_SOCKET"];
 
 /// Exported to D-Bus activation (and systemd --user, outside test mode), as the session script did
-const ACTIVATION_VARIABLES: [&str; 18] = [
+const ACTIVATION_VARIABLES: [&str; 19] = [
     "WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP",
     "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "XDG_MENU_PREFIX", "XDG_CONFIG_DIRS", "XDG_DATA_DIRS", "SSH_ASKPASS",
     "SSH_ASKPASS_REQUIRE", "QT_QPA_PLATFORM", "GDK_BACKEND", "QT_WAYLAND_RECONNECT", "MAIA_SESSION_SOCKET",
-    "MAIA_COMPOSITOR",
+    "MAIA_AUTOSTART_SOCKET", "MAIA_COMPOSITOR",
 ];
 
 const TOOL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -66,6 +69,11 @@ pub struct Config {
     /// --without <name>: processes not to start (e.g. the shell, to run it from a debugger)
     pub without: Vec<String>,
     pub socket_path: PathBuf,
+    /// The socket of the autostart's settings (autostart.capnp)
+    pub autostart_socket: PathBuf,
+    /// The autostart entries start at login: not in test mode (a test or a nested session next to
+    /// a real one would start the user's programs again), unless MAIA_SESSION_AUTOSTART=1
+    pub autostart: bool,
     /// The command that runs the ready helper: "<this program> --compositor-ready"
     pub ready_command: String,
     /// This program: $MAIA_SESSION_SCRIPT of the compositor's [autostart]
@@ -104,6 +112,8 @@ pub struct Session {
     /// The applications started with startApp, by the pid the session started
     apps: BTreeMap<Pid, AppView>,
     next_app: u64,
+    /// The autostart entries and their settings' listeners
+    autostart: AutostartHubRef,
 }
 
 pub type SessionRef = Rc<RefCell<Session>>;
@@ -128,7 +138,7 @@ pub fn ready_command(program: &str) -> String {
 }
 
 impl Session {
-    pub fn new(config: Config, hub: HubRef, events: mpsc::UnboundedSender<Event>, power: Rc<Power>) -> SessionRef {
+    pub fn new(config: Config, hub: HubRef, events: mpsc::UnboundedSender<Event>, power: Rc<Power>, autostart: AutostartHubRef) -> SessionRef {
         let mut children = vec![Child {
             view: ChildView::new(&config.compositor.command[0], ChildKind::Compositor),
             process: None,
@@ -170,6 +180,7 @@ impl Session {
             signals_received: 0,
             apps: BTreeMap::new(),
             next_app: 1,
+            autostart,
         }))
     }
 
@@ -205,6 +216,7 @@ impl Session {
 
     fn session_variables(&self, env: &mut Environment) {
         env.insert("MAIA_SESSION_SOCKET".into(), self.config.socket_path.display().to_string());
+        env.insert("MAIA_AUTOSTART_SOCKET".into(), self.config.autostart_socket.display().to_string());
         env.insert("MAIA_COMPOSITOR".into(), self.config.compositor.name.clone());
         env.remove("MAIA_SESSION_SCRIPT");
         env.remove("MAIA_SESSION_HELPER");
@@ -316,10 +328,45 @@ async fn start_processes(session: &SessionRef) {
             spawn_child(session, index);
         }
     }
-    let mut this = session.borrow_mut();
-    if this.state == State::Starting {
-        this.set_state(State::Running, None);
-        log("the session runs");
+    let running = {
+        let mut this = session.borrow_mut();
+        if this.state == State::Starting {
+            this.set_state(State::Running, None);
+            log("the session runs");
+            true
+        } else {
+            false
+        }
+    };
+    if running && session.borrow().config.autostart {
+        start_autostart(session);
+    }
+}
+
+/// The autostart entries that start here, as applications of the session (ended with them at
+/// logout), each after its delay
+fn start_autostart(session: &SessionRef) {
+    let entries: Vec<_> = session.borrow().autostart.entries().into_iter().filter(|e| e.starts()).collect();
+    log(format!("autostart: {} entries", entries.len()));
+    for entry in entries {
+        let session = session.clone();
+        tokio::task::spawn_local(async move {
+            if !entry.delay.is_zero() {
+                tokio::time::sleep(entry.delay).await;
+            }
+            if session.borrow().state != State::Running {
+                return;
+            }
+            let start = AppStart {
+                app_id: entry.id.clone(),
+                command: entry.command.clone(),
+                environment: Vec::new(),
+                working_directory: entry.working_directory.clone(),
+            };
+            if let Err(outcome) = start_app(&session, start) {
+                log(format!("autostart: {} not started: {}", entry.id, outcome.message));
+            }
+        });
     }
 }
 
@@ -876,7 +923,13 @@ fn hurry(session: &SessionRef) -> ! {
 // --- The event loop ---
 
 /// Runs the session until it has ended; returns the exit code of the service
-pub async fn run(config: Config, listener: tokio::net::UnixListener, hub: HubRef, backend: &str) -> i32 {
+pub async fn run(
+    config: Config,
+    listener: tokio::net::UnixListener,
+    autostart_listener: tokio::net::UnixListener,
+    hub: HubRef,
+    backend: &str,
+) -> i32 {
     let (events, mut event_queue) = mpsc::unbounded_channel();
     let (power_signals, mut power_queue) = mpsc::unbounded_channel();
     let power = match Power::connect(backend, power_signals).await {
@@ -899,7 +952,14 @@ pub async fn run(config: Config, listener: tokio::net::UnixListener, hub: HubRef
         return 1;
     };
 
-    let session = Session::new(config, hub, events, Rc::new(power));
+    // The autostart: the entries read now (the session runs them once it runs), followed for the
+    // settings; the ones session.toml starts itself are left to it
+    let parts: Vec<String> = config.manifest.processes.iter().filter_map(|p| p.autostart.clone()).collect();
+    let autostart = autostart_rpc::AutostartHub::new(crate::autostart::Dirs::from_env(&config.base_env), parts).await;
+    autostart_rpc::AutostartHub::watch(&autostart);
+    let autostart_service = AutostartService::client(autostart.clone());
+
+    let session = Session::new(config, hub, events, Rc::new(power), autostart);
     start(&session);
 
     loop {
@@ -907,6 +967,10 @@ pub async fn run(config: Config, listener: tokio::net::UnixListener, hub: HubRef
             accepted = listener.accept() => match accepted {
                 Ok((stream, _)) => rpc::serve(stream, service.clone()),
                 Err(error) => log(format!("accept: {error}")),
+            },
+            accepted = autostart_listener.accept() => match accepted {
+                Ok((stream, _)) => autostart_rpc::serve(stream, autostart_service.clone()),
+                Err(error) => log(format!("accept (autostart): {error}")),
             },
             _ = sigchld.recv() => reaped(&session, procs::reap()),
             Some(event) = event_queue.recv() => match event {

@@ -21,6 +21,8 @@
 //! - `power`: systemd-logind, and a fake of it for tests and nested sessions.
 //! - `rpc`, `model`: the Cap'n Proto side and the state it shows.
 //! - `ready`: the ready helper the compositor runs.
+//! - `autostart`, `autostart_rpc`: the XDG autostart entries, started at login, and the contract of
+//!   their settings (../contract/autostart.capnp, its own socket).
 //!
 //! Everything runs in one thread (tokio current_thread): Cap'n Proto objects are not Send, and the
 //! children must be started by the thread that stays (PR_SET_PDEATHSIG belongs to a thread).
@@ -29,6 +31,13 @@ pub mod session_capnp {
     include!(concat!(env!("OUT_DIR"), "/session_capnp.rs"));
 }
 
+/// The contract of the autostart's settings (its own socket)
+pub mod autostart_capnp {
+    include!(concat!(env!("OUT_DIR"), "/autostart_capnp.rs"));
+}
+
+pub mod autostart;
+pub mod autostart_rpc;
 pub mod expand;
 pub mod manifest;
 pub mod model;

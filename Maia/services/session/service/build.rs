@@ -1,4 +1,4 @@
-// Generates the Rust code of the contract ../contract/session.capnp with the Cap'n Proto compiler.
+// Generates the Rust code of the contracts ../contract/session.capnp and autostart.capnp with the Cap'n Proto compiler.
 //
 // The CMake build passes the compiler it built from 3rdparty/capnproto (MAIA_CAPNP_EXECUTABLE) and
 // the directory of the standard schemas such as capnp/c++.capnp (MAIA_CAPNP_IMPORT_DIR); see
@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 fn main() {
     println!("cargo:rerun-if-changed=../contract/session.capnp");
+    println!("cargo:rerun-if-changed=../contract/autostart.capnp");
     println!("cargo:rerun-if-env-changed=MAIA_CAPNP_EXECUTABLE");
     println!("cargo:rerun-if-env-changed=MAIA_CAPNP_IMPORT_DIR");
 
@@ -30,6 +31,7 @@ fn main() {
         .import_path(import_dir)
         .src_prefix("../contract")
         .file("../contract/session.capnp")
+        .file("../contract/autostart.capnp")
         .run()
-        .expect("compiling the schema session.capnp");
+        .expect("compiling the schemas session.capnp, autostart.capnp");
 }

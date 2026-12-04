@@ -89,6 +89,8 @@ impl Setup {
             .args(["--compositor", "fake"])
             .env("MAIA_SESSION_MANIFEST", dir.join("session.toml"))
             .env("MAIA_SESSION_SOCKET", dir.join("s.sock"))
+            // Never the autostart socket of the session this test runs in
+            .env("MAIA_AUTOSTART_SOCKET", dir.join("a.sock"))
             .env("MAIA_SESSION_BACKEND", "fake")
             .env("MAIA_SESSION_TEST", "1")
             .env("MAIA_VERSION", "0.0.test")
