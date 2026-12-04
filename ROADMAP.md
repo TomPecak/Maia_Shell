@@ -49,10 +49,11 @@ contracts (see "Principles" below).
       (menus over DBusMenu, XEmbed icons through `xembedsniproxy`); the Maia frontend has a plate
       by the clock, Lumen the tray of its taskbar. Left: hiding and pinning icons in Maia Settings
       (the items' keys are ready).
-- [ ] **Autostart of the user's applications** (`~/.config/autostart`, `/etc/xdg/autostart`):
-      nothing starts them today (Nextcloud, chat apps). The session service starts them after the
-      shell, honouring `Hidden`, `OnlyShowIn`/`NotShowIn`, `X-GNOME-Autostart-enabled`, and skipping
-      what systemd units already start.
+- [x] **Autostart of the user's applications** (2026-12-04). The session service starts the XDG
+      autostart entries once the session runs (`Hidden`, `OnlyShowIn`/`NotShowIn`,
+      `X-GNOME-Autostart-enabled`, `X-KDE-autostart-condition`, the delay), skipping what KDE's units
+      start and Plasma's own parts; Maia Settings › Startup Apps turns them on and off, adds and
+      removes them (`Maia.Autostart`, its own socket, inotify).
 - [ ] **Sound.** Lumen has volume and mute through PulseAudioQt inside the shell. Missing: an
       on-screen display for the volume keys (and check that the keys work at all: in Plasma,
       plasmashell handles them), choosing the output and input device, and a sound service
