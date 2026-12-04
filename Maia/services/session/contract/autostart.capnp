@@ -7,7 +7,7 @@
 #   $XDG_CONFIG_HOME/autostart (the user's, ~/.config/autostart)
 #   $XDG_CONFIG_DIRS/*/autostart (the system's, /etc/xdg/autostart)
 # a file of the user's directory hiding the system's file of the same name. This contract is how
-# a settings page reads and changes that list (the Maia.Autostart QML module, qml/autostart/), over
+# a settings page reads and changes that list (the Maia.Autostart QML module, autostart/), over
 # its own Unix socket, separate from the session's control:
 #   $MAIA_AUTOSTART_SOCKET
 # which every process of the session gets in its environment (by default

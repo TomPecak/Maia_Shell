@@ -1,5 +1,5 @@
-# The session service (service/, Rust) and its QML module (qml/, Maia.Session); the contract
-# between them is contract/session.capnp. See README.md.
+# The session service (service/, Rust) and its QML modules: qml/ (Maia.Session) over
+# contract/session.capnp, autostart/ (Maia.Autostart) over contract/autostart.capnp. See README.md.
 
 include(MaiaRust)
 include(MaiaCapnProto)
@@ -15,3 +15,4 @@ maia_add_cargo_executable(maia-session-service
 )
 
 add_subdirectory(qml)
+add_subdirectory(autostart)
