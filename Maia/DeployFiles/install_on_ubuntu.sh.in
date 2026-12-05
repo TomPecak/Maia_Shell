@@ -132,12 +132,11 @@ for SESSION in kwin wayfire; do
     sudo chmod 777 "/usr/share/wayland-sessions/maia_${VERSION}-${SESSION}.desktop"
 done
 
-# The Wayfire session needs two Wayfire plugins that are not part of Maia (yet): they are built and
-# installed from their own projects (wayfire-aurorae, wayfire-plasma-window-management)
-WAYFIRE_PLUGIN_DIR="$(pkg-config --variable=plugindir wayfire 2>/dev/null || echo /usr/lib/x86_64-linux-gnu/wayfire)"
+# The Wayfire session's plugins are part of Maia (<prefix>/lib/wayfire): a build without meson or
+# wayfire-dev leaves them out
 for PLUGIN in aurorae plasma-window-management; do
-    if [ ! -e "${WAYFIRE_PLUGIN_DIR}/lib${PLUGIN}.so" ]; then
-        echo "WARNING: the Wayfire plugin ${PLUGIN} is not installed (${WAYFIRE_PLUGIN_DIR}/lib${PLUGIN}.so):"
+    if [ ! -e "${MAIA_OPT_PATH}/lib/wayfire/lib${PLUGIN}.so" ]; then
+        echo "WARNING: the Wayfire plugin ${PLUGIN} is not in this package (${MAIA_OPT_PATH}/lib/wayfire):"
         echo "         the Maia (Wayfire) session will lack it"
     fi
 done

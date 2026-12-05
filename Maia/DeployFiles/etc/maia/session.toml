@@ -53,9 +53,12 @@ ready = "argument"
 # Development only: KWin does not check access to privileged protocols (plasma_window_management)
 environment = { KWIN_WAYLAND_NO_PERMISSION_CHECKS = "1" }
 
+# Maia's Wayfire plugins (Maia/compositors/wayfire: aurorae, plasma-window-management) are under
+# its prefix; Wayfire looks there first, then in its own directories
 [compositor.wayfire]
 command = ["wayfire", "-c", "${MAIA_CONFIG_DIR}/wayfire.ini"]
 ready = "autostart"
+environment = { WAYFIRE_PLUGIN_PATH = "${MAIA_PREFIX}/lib/wayfire", WAYFIRE_PLUGIN_XML_PATH = "${MAIA_PREFIX}/share/wayfire/metadata" }
 
 # A nested KWin in a window of the current session (run_maia_nested_wayland.sh)
 [compositor.kwin-nested]

@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<wayfire>
+	<plugin name="plasma-window-management">
+		<_short>Plasma Window Management Protocol</_short>
+		<_long>KDE's window list protocol (org_kde_plasma_window_management), for task managers written for KWin, such as Maia's maia-windows-service.</_long>
+		<category>Utility</category>
+		<option name="allowed_clients" type="string">
+			<_short>Allowed clients</_short>
+			<_long>Programs that may see and control the windows, separated by spaces: an absolute path must be the program's executable, a bare name matches the executable's file name.</_long>
+			<default>maia-windows-service</default>
+		</option>
+		<option name="check_permissions" type="bool">
+			<_short>Check permissions</_short>
+			<_long>Give the protocol only to the allowed clients. Turn off for development only: any program could then watch and control every window.</_long>
+			<default>true</default>
+		</option>
+	</plugin>
+</wayfire>

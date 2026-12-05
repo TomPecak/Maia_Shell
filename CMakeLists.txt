@@ -98,6 +98,8 @@ add_subdirectory(Maia/MaiaServerApp)
 
 # scripts that will be copied while deploy
 add_subdirectory(Maia/DeployFiles)
+# the Wayfire plugins of the Maia (Wayfire) session
+add_subdirectory(Maia/compositors/wayfire)
 
 # FRONTENDS
 add_subdirectory("Maia/frontends/Ubuntu 24.04/")

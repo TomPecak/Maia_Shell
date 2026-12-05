@@ -273,6 +273,10 @@ mod tests {
         assert_eq!(kwin.ready, Ready::Argument);
         assert_eq!(manifest.compositors["wayfire"].command,
                    ["wayfire", "-c", "/home/u/.config/maia/0.2.0/wayfire.ini"]);
+        // Maia's Wayfire plugins, under its prefix
+        let wayfire_env = &manifest.compositors["wayfire"].environment;
+        assert_eq!(wayfire_env["WAYFIRE_PLUGIN_PATH"], "/opt/Maia/Maia_0.2.0/lib/wayfire");
+        assert_eq!(wayfire_env["WAYFIRE_PLUGIN_XML_PATH"], "/opt/Maia/Maia_0.2.0/share/wayfire/metadata");
         // Under KWin: the shell last, the services before it
         let under_kwin: Vec<_> = manifest.processes.iter().filter(|p| p.runs_under("kwin")).collect();
         assert_eq!(under_kwin.last().map(|p| p.name.as_str()), Some("appMaiaServer"));

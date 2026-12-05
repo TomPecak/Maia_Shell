@@ -1,0 +1,2 @@
+option('plugin', type: 'feature', value: 'auto', description: 'Build the Wayfire plugin (needs wayfire-dev)')
+option('tests', type: 'boolean', value: true, description: 'Build the unit tests and the test client')

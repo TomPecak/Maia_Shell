@@ -185,6 +185,10 @@ sudo apt install -y \
 
 # Rust (Maia services, e.g. Maia/services/windows), 1.87 or newer
 sudo apt install -y cargo rustc
+
+# The Wayfire plugins of the Maia (Wayfire) session (Maia/compositors/wayfire); without them the
+# build leaves the plugins out
+sudo apt install -y meson ninja-build wayfire-dev libglm-dev librsvg2-dev libxml2-dev libpango1.0-dev
 ```
 
 Cap'n Proto (C++) is built from `3rdparty/` together with Maia, it needs no installation
