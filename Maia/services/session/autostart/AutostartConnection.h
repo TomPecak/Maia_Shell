@@ -37,6 +37,7 @@ struct EntryData {
     bool enabled = true;
     bool appliesHere = true;
     bool partOfSession = false;
+    bool background = false; // a background service (a daemon, a helper), not an application
 
     bool operator==(const EntryData &) const = default;
 };

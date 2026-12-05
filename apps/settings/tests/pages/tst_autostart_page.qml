@@ -94,8 +94,17 @@ Item {
             verify(backup !== undefined)
             compare(notes.title, "Notes")
             compare(notes.description, "Your notes at hand")
-            // Sorted by name: Backup above Notes
-            verify(backup.mapToItem(page.item, 0, 0).y < notes.mapToItem(page.item, 0, 0).y)
+            // The user's app first; the system's background service below, folded
+            verify(notes.visible)
+            verify(!backup.visible)
+            const header = find(page.item, "servicesHeader")
+            verify(header.mapToItem(page.item, 0, 0).y > notes.mapToItem(page.item, 0, 0).y)
+            mouseClick(header)
+            verify(backup.visible)
+            tryVerify(() => backup.mapToItem(page.item, 0, 0).y > header.mapToItem(page.item, 0, 0).y, 1000)
+            mouseClick(header)
+            verify(!backup.visible)
+            mouseClick(header)
             // Only the user's own can be removed
             verify(find(notes, "remove").visible)
             verify(!find(backup, "remove").visible)
@@ -106,6 +115,7 @@ Item {
             const page = createTemporaryObject(pageComponent, root)
             tryVerify(() => find(page.item, "entry:org.example.backup.desktop") !== undefined, 5000)
             const backup = find(page.item, "entry:org.example.backup.desktop")
+            mouseClick(find(page.item, "servicesHeader"))
             const toggle = find(backup, "switch")
             mouseClick(toggle)
             // At once, before the service answers (enabledIds too: it shows what the page shows)

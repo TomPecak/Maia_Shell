@@ -99,7 +99,9 @@ Specification has them: the `.desktop` files of `~/.config/autostart` and of `/e
   `[autostart] skip` in session.toml lists the ones never started (plasmashell, Plasma's session
   restore, kglobalacceld, the global menu proxy). The entries of KDE's units (`autostart` of a
   kde-service) are left to the units. Both count as parts of the session: not offered for changes.
-- `maia-session-service --autostart` lists every entry and whether a session would start it.
+- Each entry is an application or a background service (`NoDisplay=true`, or a system entry with no
+  application of the menus behind it): Startup Apps shows the applications and folds the services.
+- `maia-session-service --autostart` lists every entry, whether a session would start it, and its kind.
 - Test mode (`MAIA_SESSION_TEST=1`, the nested session) starts none, unless
   `MAIA_SESSION_AUTOSTART=1`.
 

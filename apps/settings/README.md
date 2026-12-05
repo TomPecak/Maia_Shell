@@ -96,7 +96,8 @@ laid out like Windows 11's Apps › Startup and GNOME Tweaks' Startup Applicatio
 | Part | Shows |
 |---|---|
 | (first) | "Changes apply the next time you sign in", once above the list |
-| Apps that start when you sign in | Each XDG autostart entry for this desktop, sorted by name, with its switch; "Add app" by the group's title; a trash button on the user's own entries |
+| Apps that start when you sign in | The applications among the XDG autostart entries for this desktop, sorted by name, with their switches; "Add app" by the group's title; a trash button on the user's own entries |
+| Background services | Folded under one card with their number: the daemons and helpers of the system and of other programs (`NoDisplay=true`, or a system entry with no application of the menus behind it), with what turning one off means; `--action services` unfolds it |
 | `AddAppDialog.qml` | The installed applications with a search (the focus in it: a few letters and Enter); the ones that start already are marked and cannot be chosen |
 
 The choices are the files of `~/.config/autostart`, as the XDG Autostart Specification has them, so

@@ -44,6 +44,7 @@ EntryData readEntry(C::Entry::Reader e)
     entry.enabled = e.getEnabled();
     entry.appliesHere = e.getAppliesHere();
     entry.partOfSession = e.getPartOfSession();
+    entry.background = e.getBackground();
     return entry;
 }
 

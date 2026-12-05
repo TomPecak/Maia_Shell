@@ -184,6 +184,7 @@ fn write_entry(mut b: a::entry::Builder, entry: &Entry) {
     b.set_enabled(entry.enabled);
     b.set_applies_here(entry.applies_here);
     b.set_part_of_session(entry.part_of_session);
+    b.set_background(entry.background);
 }
 
 fn write_result<T>(mut b: a::result::Builder, outcome: &Change<T>) {

@@ -141,6 +141,27 @@ void TestAutostart::entriesAsASettingsPageSeesThem()
                  QStringList({QStringLiteral("gnome.desktop"), QStringLiteral("mine.desktop"), QStringLiteral("sys.desktop")}));
         QVERIFY(!all.get(0).value(QStringLiteral("appliesHere")).toBool());
     }
+    {
+        // Apart: the user's own is an application, the system's without an application of the
+        // menus a background service
+        AutostartModel apps;
+        apps.setKind(AutostartModel::Applications);
+        AutostartModel services;
+        services.setKind(AutostartModel::BackgroundServices);
+        QCOMPARE(column(apps, AutostartModel::IdRole), QStringList({QStringLiteral("mine.desktop")}));
+        QCOMPARE(column(services, AutostartModel::IdRole), QStringList({QStringLiteral("sys.desktop")}));
+        QVERIFY(services.index(0).data(AutostartModel::BackgroundRole).toBool());
+        // An application added from the menus joins the applications
+        QSignalSpy appsInserted(&apps, &QAbstractItemModel::rowsInserted);
+        autostart.addApplication(QStringLiteral("org.example.app.desktop"));
+        QTRY_COMPARE_WITH_TIMEOUT(column(apps, AutostartModel::IdRole),
+                                  QStringList({QStringLiteral("org.example.app.desktop"), QStringLiteral("mine.desktop")}), 5000);
+        QCOMPARE(appsInserted.count(), 1);
+        QCOMPARE(services.count(), 1);
+        autostart.remove(QStringLiteral("org.example.app.desktop"));
+        QTRY_COMPARE_WITH_TIMEOUT(apps.count(), 1, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(model.count(), 2, 5000);
+    }
 
     // A switch: shown at once, before the service answers, and never back on while it does
     QList<bool> shown;

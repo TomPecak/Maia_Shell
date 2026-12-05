@@ -106,6 +106,8 @@ pub struct Entry {
     pub terminal: bool,
     /// X-KDE-autostart-condition: its program's own setting lets it start
     pub condition: bool,
+    /// A background service (a daemon, a helper), not an application (background_service())
+    pub background: bool,
     /// The program and its arguments, the field codes for files left out
     pub command: Vec<String>,
     /// Path=
@@ -216,10 +218,28 @@ fn entry_of(dirs: &Dirs, id: String, desktop: DesktopEntry, origin: Origin, hidd
         part_of_session: part_of_session.iter().any(|p| p == stem),
         terminal: desktop.terminal,
         condition: desktop.extra.get(KDE_CONDITION_KEY).is_none_or(|c| kde_condition(dirs, c)),
+        background: background_service(dirs, &id, &desktop, origin),
         working_directory: desktop.path.clone(),
         delay,
         id,
     }
+}
+
+/// A background service, not an application: NoDisplay=true (how daemons and helpers mark their
+/// entries: "not for menus"), or an entry of the system's with no application of the menus behind
+/// it (kup-daemon). The user's own entries are applications (added here, or by Discord, Nextcloud).
+fn background_service(dirs: &Dirs, id: &str, desktop: &DesktopEntry, origin: Origin) -> bool {
+    if desktop.no_display {
+        return true;
+    }
+    if origin == Origin::User {
+        return false;
+    }
+    let menu_application = application_file(dirs, id)
+        .and_then(|path| std::fs::read_to_string(&path).ok().map(|text| (path, text)))
+        .and_then(|(path, text)| maia_desktop::parse(id, &path.to_string_lossy(), &text, &[]))
+        .is_some_and(|app| !app.no_display);
+    !menu_application
 }
 
 /// A setting of KConfig ("baloofilerc:Basic Settings:Indexing-Enabled:true"): the user's file before
@@ -544,6 +564,22 @@ mod tests {
         assert_eq!(starting, ["default-on.desktop", "system-on.desktop"]);
         // Turned on in the list: its own setting decides, as in Plasma
         assert!(by_id(&entries, "user-off.desktop").enabled);
+    }
+
+    #[test]
+    fn applications_and_background_services() {
+        let tree = Tree::new("kinds");
+        tree.file("xdg/autostart/daemon.desktop", &app("Daemon", "NoDisplay=true\n"));
+        tree.file("xdg/autostart/helper.desktop", &app("Helper", ""));
+        tree.file("xdg/autostart/org.example.chat.desktop", &app("Chat", ""));
+        tree.file("data/applications/org.example.chat.desktop", &app("Chat", ""));
+        tree.file("config/autostart/mine.desktop", &app("Mine", ""));
+        tree.file("config/autostart/agent.desktop", &app("Agent", "NoDisplay=true\n"));
+        // A system daemon turned off by the user stays a background service
+        tree.file("config/autostart/daemon.desktop", &app("Daemon", "NoDisplay=true\nHidden=true\n"));
+        let entries = scan(&tree.dirs(), &[]);
+        let background: Vec<&str> = entries.iter().filter(|e| e.background).map(|e| e.id.as_str()).collect();
+        assert_eq!(background, ["agent.desktop", "daemon.desktop", "helper.desktop"]);
     }
 
     #[test]

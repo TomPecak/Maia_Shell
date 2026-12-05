@@ -6,8 +6,10 @@ import Maia.SettingsKit
 import Maia.Autostart
 
 // Settings › Startup Apps, laid out like Windows 11's Apps › Startup and GNOME Tweaks' Startup
-// Applications: every app that starts when you sign in, each with its switch, and "Add app" by the
-// list it adds to. The choices are the XDG autostart entries in ~/.config/autostart, so KDE and
+// Applications: the apps that start when you sign in, each with its switch, and "Add app" by the
+// list it adds to. Below, folded, the background services (daemons and helpers of the system and
+// of other programs; Maia.Autostart tells which is which): the list a user looks at stays theirs,
+// and the rest is one click away with what turning one off means. The choices are the XDG autostart entries in ~/.config/autostart, so KDE and
 // GNOME read the same ones; they apply from the next sign-in, which the page says once, above the
 // list (where the eye starts), not on every row.
 //
@@ -23,6 +25,8 @@ SettingsPage {
 
     // Entries removed but not deleted yet (their undo message is still shown)
     property var pending: []
+    // The background services unfolded
+    property bool servicesShown: false
 
     function remove(id, name) {
         pending = pending.concat([id])
@@ -56,7 +60,17 @@ SettingsPage {
         return icon.startsWith("/") ? "file://" + icon : icon
     }
 
-    AutostartModel { id: entries }
+    AutostartModel {
+        id: apps
+
+        kind: AutostartModel.Applications
+    }
+
+    AutostartModel {
+        id: services
+
+        kind: AutostartModel.BackgroundServices
+    }
 
     AddAppDialog { id: addDialog }
 
@@ -85,51 +99,105 @@ SettingsPage {
         }
 
         SettingsCard {
-            visible: entries.count === page.pending.length
+            visible: apps.count === page.pending.filter(id => apps.indexOf(id) >= 0).length
             iconName: "system-run-symbolic"
             title: qsTr("No startup apps")
             description: qsTr("Apps you add here start when you sign in.")
         }
 
         Repeater {
-            model: entries
+            model: apps
 
-            SettingsCard {
-                id: entryCard
+            EntryCard {}
+        }
+    }
 
-                // model.*: the role "enabled" would shadow the card's own property
-                readonly property string entryId: model.id
-                readonly property bool starts: model.enabled
-                readonly property bool changeable: model.changeable
-                readonly property bool removable: model.removable
+    // The daemons and helpers of the system and of other programs: folded, so the list above stays
+    // the user's own apps; one click away for who looks for them, with what turning one off means
+    SettingsGroup {
+        visible: Autostart.connected && services.count > 0
 
-                objectName: "entry:" + entryId
-                visible: page.pending.indexOf(entryId) < 0
-                appIcon: true
-                iconName: page.iconOf(model.icon)
-                title: model.name.length > 0 ? model.name : entryId
-                description: model.comment.length > 0 ? model.comment : model.command
-                clickable: changeable
-                chevron: false
-                onClicked: page.setEnabled(entryId, !starts)
+        SettingsCard {
+            id: servicesHeader
 
-                IconButton {
-                    visible: entryCard.removable
-                    objectName: "remove"
-                    iconName: "edit-delete-symbolic"
-                    tip: qsTr("Remove from startup")
-                    onClicked: page.remove(entryCard.entryId, entryCard.title)
-                }
+            objectName: "servicesHeader"
+            iconName: "system-run-symbolic"
+            title: qsTr("Background services")
+            description: qsTr("Parts of the system and of other programs that run without a window. Turning one off can stop a feature from working.")
+            clickable: true
+            chevron: false
+            onClicked: page.servicesShown = !page.servicesShown
+            Accessible.role: Accessible.Button
+            Accessible.name: title
+            Accessible.description: page.servicesShown ? qsTr("Expanded") : qsTr("Collapsed")
 
-                LSwitch {
-                    objectName: "switch"
-                    checked: entryCard.starts
-                    enabled: entryCard.changeable
-                    Accessible.name: entryCard.title
-                    onToggled: page.setEnabled(entryCard.entryId, checked)
-                }
+            LText {
+                text: services.count
+                color: Theme.textSecondary
+            }
+
+            LIcon {
+                iconName: "go-down-symbolic"
+                size: 16
+                tint: Theme.textSecondary
+                rotation: page.servicesShown ? 180 : 0
+
+                Behavior on rotation { NumberAnimation { duration: Theme.durationFast; easing.type: Easing.OutCubic } }
             }
         }
+
+        Repeater {
+            model: services
+
+            EntryCard {
+                visible: page.servicesShown && !removed
+            }
+        }
+    }
+
+    // One entry: its icon, name and what it does, its switch; the user's own can be removed
+    component EntryCard: SettingsCard {
+        id: entryCard
+
+        // The roles through model.*: "enabled" would shadow the card's own property
+        required property var model
+        readonly property string entryId: model.id
+        readonly property bool starts: model.enabled
+        readonly property bool changeable: model.changeable
+        readonly property bool removable: model.removable
+        readonly property bool removed: page.pending.indexOf(entryId) >= 0
+
+        objectName: "entry:" + entryId
+        visible: !removed
+        appIcon: true
+        iconName: page.iconOf(model.icon)
+        title: model.name.length > 0 ? model.name : entryId
+        description: model.comment.length > 0 ? model.comment : model.command
+        clickable: changeable
+        chevron: false
+        onClicked: page.setEnabled(entryId, !starts)
+
+        IconButton {
+            visible: entryCard.removable
+            objectName: "remove"
+            iconName: "edit-delete-symbolic"
+            tip: qsTr("Remove from startup")
+            onClicked: page.remove(entryCard.entryId, entryCard.title)
+        }
+
+        LSwitch {
+            objectName: "switch"
+            checked: entryCard.starts
+            enabled: entryCard.changeable
+            Accessible.name: entryCard.title
+            onToggled: page.setEnabled(entryCard.entryId, checked)
+        }
+    }
+
+    // Screenshots: --action services shows them unfolded
+    Component.onCompleted: {
+        if (SettingsApp.testAction === "services")
+            servicesShown = true
     }
 
     // Leaving the page while the message waits: the removal happens now, while the page exists

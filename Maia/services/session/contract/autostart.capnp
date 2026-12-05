@@ -57,6 +57,10 @@ struct Entry {
   appliesHere @7 :Bool;
   # Maia starts it itself, as a part of the session (session.toml): it cannot be changed here
   partOfSession @8 :Bool;
+  # A background service, not an application: NoDisplay=true (a daemon, a helper), or a system
+  # entry with no application of the menus behind it. An application: the user's own entry, or one
+  # of an application in the menus. A settings page shows the applications first.
+  background @9 :Bool;
 }
 
 interface EntriesListener {

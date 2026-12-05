@@ -47,6 +47,7 @@ QHash<int, QByteArray> AutostartModel::roleNames() const
         {PartOfSessionRole, "partOfSession"},
         {ChangeableRole, "changeable"},
         {RemovableRole, "removable"},
+        {BackgroundRole, "background"},
     };
 }
 
@@ -77,6 +78,8 @@ QVariant AutostartModel::value(const EntryData &entry, int role) const
         return !entry.partOfSession;
     case RemovableRole:
         return entry.origin == EntryData::Origin::User && !entry.partOfSession;
+    case BackgroundRole:
+        return entry.background;
     }
     return {};
 }
@@ -108,6 +111,15 @@ int AutostartModel::indexOf(const QString &id) const
     return -1;
 }
 
+void AutostartModel::setKind(Kind kind)
+{
+    if (m_kind == kind)
+        return;
+    m_kind = kind;
+    rebuild();
+    Q_EMIT filterChanged();
+}
+
 void AutostartModel::setShowSessionParts(bool show)
 {
     if (m_showSessionParts == show)
@@ -128,7 +140,8 @@ void AutostartModel::setShowOtherDesktops(bool show)
 
 bool AutostartModel::shown(const EntryData &entry) const
 {
-    return (m_showSessionParts || !entry.partOfSession) && (m_showOtherDesktops || entry.appliesHere);
+    const bool ofKind = m_kind == AllKinds || (m_kind == BackgroundServices) == entry.background;
+    return ofKind && (m_showSessionParts || !entry.partOfSession) && (m_showOtherDesktops || entry.appliesHere);
 }
 
 // Only the rows that change: a view keeps its delegates (a few dozen entries: plain searches)

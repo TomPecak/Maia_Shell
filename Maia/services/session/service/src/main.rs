@@ -201,7 +201,8 @@ fn list_autostart() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             "not started"
         };
-        println!("{why:<16} {:<48} {}", entry.id, entry.command.join(" "));
+        let kind = if entry.background { "service" } else { "app" };
+        println!("{why:<16} {kind:<8} {:<48} {}", entry.id, entry.command.join(" "));
     }
     Ok(())
 }
