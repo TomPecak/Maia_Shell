@@ -56,6 +56,16 @@ if [ "${INSTALL_PACKAGES}" = 1 ]; then
 
     # Ubuntu 26.04
     sudo apt install -y kglobalacceld breeze libkf6kcmutils-bin
+    # KDE's services the session starts (session.toml, kind "kde-service"); a clean Ubuntu has none:
+    #   polkit-kde-agent-1     the administrator's password dialogs (installing, mounting, power off
+    #                          with another user logged in); GNOME has its agent inside gnome-shell
+    #   powerdevil             suspend when idle, the power button and the lid
+    #   libpam-kwallet5        opens KWallet with the login password (Chrome keeps its cookie key there)
+    # Not xembedsniproxy (old X11 tray icons) and kaccess (sticky keys): they come only with
+    # plasma-workspace and plasma-desktop, the whole of Plasma; the session skips them when missing.
+    sudo apt install -y --no-install-recommends --no-install-suggests polkit-kde-agent-1 powerdevil libpam-kwallet5
+    # KWin's overview (Meta, the screen edge) is QML that needs these modules
+    sudo apt install -y --no-install-recommends --no-install-suggests qml6-module-org-kde-kcmutils milou
     # Qt platform theme plugin for KDE sessions. With KDE_FULL_SESSION and KDE_SESSION_VERSION set
     # (run_maia_kwin.sh, run_maia_wayfire.sh) Qt selects the KDE theme, and without this plugin kwin_wayland crashes
     # at startup on Ubuntu (Kubuntu has it preinstalled)

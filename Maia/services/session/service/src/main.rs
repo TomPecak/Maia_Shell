@@ -49,6 +49,10 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     };
+    // Dropped after `local`: the tasks still in the LocalSet when main returns (logind's signal
+    // stream) are dropped inside the runtime, where zbus can hand its cleanup to it; outside, zbus
+    // panics ("there is no reactor running") after the session ended
+    let _runtime_context = runtime.enter();
     let local = tokio::task::LocalSet::new();
 
     // From the compositor's [autostart] ($MAIA_SESSION_SCRIPT) it comes without arguments

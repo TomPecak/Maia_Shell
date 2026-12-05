@@ -835,3 +835,41 @@ fn a_test_session_runs_no_autostart() {
     });
     assert!(!setup.log().iter().any(|l| l == "auto mine"), "{:?}", setup.log());
 }
+
+/// A private bus standing in for the system and session buses: nothing reaches the machine's
+#[test]
+fn a_session_with_logind_ends_cleanly() {
+    let dir = PathBuf::from(format!("/tmp/msb-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let address = format!("unix:path={}/bus", dir.display());
+    let mut bus = Command::new("dbus-daemon")
+        .args(["--session", "--nofork", "--nopidfile", &format!("--address={address}")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("dbus-daemon");
+    let start = Instant::now();
+    while !dir.join("bus").exists() {
+        assert!(start.elapsed() < TIMEOUT, "no private bus");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let processes = [process("shell", "shell", "run", "restart = \"always\"")].concat();
+    // The real backend: it watches logind's signals over D-Bus for the whole session
+    let mut setup = Setup::start(&processes, "", &[
+        ("MAIA_SESSION_BACKEND", "logind"),
+        ("DBUS_SYSTEM_BUS_ADDRESS", &address),
+        ("DBUS_SESSION_BUS_ADDRESS", &address),
+    ]);
+    local(async {
+        let client = connect(&setup.socket()).await;
+        client.running().await;
+        assert_eq!(client.logout().await, s::ErrorCode::None);
+    });
+    let code = setup.wait_exit();
+    let _ = bus.kill();
+    let _ = bus.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    // The D-Bus connection goes with the session, not in a panic after it
+    assert!(!setup.service_log().contains("panicked"), "{}", setup.service_log());
+    assert_eq!(code, 0, "{}", setup.service_log());
+}
