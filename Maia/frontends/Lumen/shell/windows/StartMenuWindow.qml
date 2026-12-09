@@ -10,9 +10,11 @@ import Maia.Apps
 //
 // Pages: "home" (pinned applications and recommended files), "all" (all applications,
 // alphabetically) and search results (shown while the search field is not empty).
-// Every application comes from the apps service (Maia.Apps: AppsModel for the lists, the pinned
-// ones by their desktop entry ids) and starts through it (Shell.launchApp: the session starts it,
-// with the click's activation token). The recommended files are a mock-up.
+// Every application comes from the apps service (Maia.Apps: AppsModel for the lists; the pinned
+// ones are Shell.startPins, a list of the service) and starts through it (Shell.launchApp: the
+// session starts it, with the click's activation token). A right click on an application opens its
+// menu, as on Windows 11: pin to Start or unpin from it, pin to the taskbar or unpin from it. The
+// recommended files are a mock-up.
 FlyoutWindow {
     id: startMenu
 
@@ -30,7 +32,19 @@ FlyoutWindow {
         if (!open) {
             searchField.text = ""
             page = "home"
+            appMenu.open = false
         }
+    }
+
+    // The menu of an application at a point of `item` (a right click)
+    function openAppMenu(appId, item, x, y) {
+        const at = item.mapToItem(appMenuLayer, x, y)
+        appMenu.appId = appId
+        appMenu.openUpwards = at.y + appMenu.height > appMenuLayer.height - Theme.spacingS
+        appMenu.x = Math.max(Theme.spacingS, Math.min(at.x, appMenuLayer.width - appMenu.width - Theme.spacingS))
+        appMenu.y = appMenu.openUpwards ? Math.max(Theme.spacingS, at.y - appMenu.height) : at.y
+        appMenu.open = true
+        appMenu.replay()
     }
 
     // All applications, by name; kept while the menu is closed, so its list keeps its rows
@@ -47,35 +61,6 @@ FlyoutWindow {
         onlyMatches: true
         // The best match is selected: Enter starts it
         onFilterChanged: resultsView.currentIndex = count > 0 ? 0 : -1
-    }
-
-    // Pinned applications: desktop entry ids (each with its alternatives, the first installed one
-    // is shown); name, icon and command come from the apps service (Maia.Apps), as for every
-    // application. Later the user's own choice (ROADMAP: favourite apps shared by every shell).
-    readonly property var pinnedIds: [
-        ["org.maia.files.desktop"],
-        ["firefox.desktop", "firefox_firefox.desktop", "org.mozilla.firefox.desktop"],
-        ["org.kde.konsole.desktop"],
-        ["org.kde.kate.desktop"],
-        ["org.kde.discover.desktop"],
-        ["org.maia.settings.desktop"],
-        ["org.kde.kcalc.desktop", "org.kde.kalk.desktop"],
-        ["org.kde.spectacle.desktop"],
-        ["org.kde.okular.desktop"],
-        ["org.kde.gwenview.desktop"],
-        ["org.kde.elisa.desktop"],
-        ["org.kde.plasma-systemmonitor.desktop"]
-    ]
-    readonly property var pinnedApps: {
-        if (Apps.revision < 0)
-            return []
-        const apps = []
-        for (const ids of pinnedIds) {
-            const id = Apps.firstInstalled(ids)
-            if (id.length > 0)
-                apps.push(Apps.app(id))
-        }
-        return apps
     }
 
     // Recommended files (mock data)
@@ -144,16 +129,32 @@ FlyoutWindow {
                     columns: 6
 
                     Repeater {
-                        model: startMenu.pinnedApps
+                        model: Shell.startPins
 
+                        // Roles through 'model': the 'icon' role would clash with AbstractButton.icon
                         delegate: AppTile {
-                            required property var modelData
+                            id: tile
 
-                            text: modelData.name
-                            iconSource: Theme.iconUrl(modelData.icon)
-                            onClicked: Shell.launchApp(modelData.id, startMenu)
+                            required property var model
+
+                            objectName: "pinned:" + model.id
+                            text: model.name
+                            iconSource: Theme.iconUrl(model.icon)
+                            onClicked: Shell.launchApp(model.id, startMenu)
+
+                            TapHandler {
+                                acceptedButtons: Qt.RightButton
+                                onTapped: eventPoint => startMenu.openAppMenu(tile.model.id, tile, eventPoint.position.x, eventPoint.position.y)
+                            }
                         }
                     }
+                }
+
+                LText {
+                    Layout.leftMargin: Theme.spacingXL + Theme.spacingS
+                    visible: Shell.startPins.count === 0
+                    text: qsTr("Pin apps here from All apps: right-click an app")
+                    color: Theme.textSecondary
                 }
 
                 SectionHeader {
@@ -310,6 +311,50 @@ FlyoutWindow {
         }
     }
 
+    // --- The menu of an application ---
+
+    // Over the whole card: a click outside the menu closes it
+    MouseArea {
+        id: appMenuLayer
+
+        width: startMenu.cardWidth
+        height: startMenu.cardHeight
+        z: 10
+        enabled: appMenu.open
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onPressed: appMenu.open = false
+
+        LMenu {
+            id: appMenu
+
+            objectName: "startAppMenu"
+            property string appId
+            readonly property bool onStart: Shell.startPins.ids.includes(appId)
+            readonly property bool onTaskbar: Shell.taskbarPins.ids.includes(appId)
+
+            implicitWidth: 220
+
+            LMenuItem {
+                objectName: "startPinItem"
+                text: appMenu.onStart ? qsTr("Unpin from Start") : qsTr("Pin to Start")
+                iconName: appMenu.onStart ? "window-unpin-symbolic" : "pin-symbolic"
+                onClicked: {
+                    Shell.togglePin(Shell.startPins, appMenu.appId)
+                    appMenu.open = false
+                }
+            }
+            LMenuItem {
+                objectName: "taskbarPinItem"
+                text: appMenu.onTaskbar ? qsTr("Unpin from taskbar") : qsTr("Pin to taskbar")
+                iconName: appMenu.onTaskbar ? "window-unpin-symbolic" : "pin-symbolic"
+                onClicked: {
+                    Shell.togglePin(Shell.taskbarPins, appMenu.appId)
+                    appMenu.open = false
+                }
+            }
+        }
+    }
+
     // --- Local components ---
 
     // Section title with an optional action button on the right
@@ -421,6 +466,11 @@ FlyoutWindow {
             iconSource: Theme.iconUrl(model.icon)
             highlighted: list.highlightCurrent && ListView.isCurrentItem
             onClicked: Shell.launchApp(appId, startMenu)
+
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                onTapped: eventPoint => startMenu.openAppMenu(parent.appId, parent, eventPoint.position.x, eventPoint.position.y)
+            }
         }
 
         // Thin scroll indicator on the right

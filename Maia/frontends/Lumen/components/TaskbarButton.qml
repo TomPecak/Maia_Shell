@@ -32,9 +32,10 @@ SubtleButton {
             width: control.iconSize
             height: control.iconSize
 
-            // Icon "press" effect
+            // Icon "press" effect. NumberAnimations, not Animators, here and below: an Animator drops
+            // a frame when it starts (FlyoutWindow.qml), at every press and every application started
             scale: control.pressed ? 0.82 : 1.0
-            Behavior on scale { ScaleAnimator { duration: Theme.durationFast; easing.type: Theme.easingEnter } }
+            Behavior on scale { NumberAnimation { duration: Theme.durationFast; easing.type: Theme.easingEnter } }
 
             LIcon {
                 anchors.centerIn: parent
@@ -64,7 +65,7 @@ SubtleButton {
         color: control.active ? Theme.accent : Theme.textTertiary
 
         Behavior on width { NumberAnimation { duration: Theme.durationNormal; easing.type: Theme.easingEnter } }
-        Behavior on opacity { OpacityAnimator { duration: Theme.durationFast } }
+        Behavior on opacity { NumberAnimation { duration: Theme.durationFast } }
         Behavior on color { ColorAnimation { duration: Theme.durationFast } }
     }
 }

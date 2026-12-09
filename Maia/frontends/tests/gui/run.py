@@ -7,7 +7,7 @@ input through Wayfire's stipc. They check what the menus show and start (with an
 token) and how long the frames take (over 28 ms: a frame missed at 60 Hz, which shows as about
 33 ms).
 
-    run.py lumen|maia|ubuntu|xpluna [--build DIR] [--scenario FILE] [--keep]
+    run.py lumen|lumen-pins|maia|ubuntu|xpluna [--build DIR] [--scenario FILE] [--keep]
 
 Needs wayfire with the ipc, ipc-rules, stipc and xdg-activation plugins, and a build with
 appMaiaServer, the QML modules and maia-apps-service. Nothing of a running Maia session is used:
@@ -35,9 +35,21 @@ ROOT = os.path.abspath(os.path.join(HERE, "../../../.."))
 FRONTENDS = {
     # frontend, the tested file, its scenario
     "lumen": ("Lumen", "lumen_start_menu.qml", "scenario_lumen.py"),
+    # The taskbar's pinned applications with real windows (the window service, Maia's Wayfire
+    # plugin, foot)
+    "lumen-pins": ("Lumen", "lumen_pinned_apps.qml", "scenario_lumen_pins.py"),
     "maia": ("Maia", "maia_app_library.qml", "scenario_maia.py"),
     "ubuntu": ("Ubuntu 24.04", "ubuntu_launcher_dock.qml", "scenario_ubuntu.py"),
     "xpluna": ("XPLuna", "xpluna_start_menu.qml", "scenario_xpluna.py"),
+}
+
+# Frontends tested with windows: the window service on Wayfire (plasma-window-management)
+WITH_WINDOWS = {"lumen-pins"}
+
+# The pinned applications a test starts with (the service's file, as a user left it)
+PINS = {
+    "lumen-pins": {"lists": {"org.maia.lumen/taskbar": ["probe-window.desktop", "probe-zebra.desktop"],
+                             "org.maia.lumen/startMenu": ["probe-turtle.desktop"]}},
 }
 
 # Fake applications: they write how they were started (name, activation token)
@@ -105,6 +117,20 @@ class Harness:
             with open(os.path.join(apps, id + ".desktop"), "w") as f:
                 f.write(f"[Desktop Entry]\nType=Application\nName={name}\nExec={probe} {id.split('-')[1]}\n"
                         f"Icon=utilities-terminal\n{extra}")
+        if self.frontend in WITH_WINDOWS:
+            # An application with a window: foot, with its own app id (the window service finds
+            # its desktop entry by it); it writes that it started, then waits
+            # (foot takes the activation token for itself: the wrapper writes it first)
+            window_probe = os.path.join(self.work, "bin/probe-window")
+            with open(window_probe, "w") as f:
+                f.write(f"#!/bin/sh\necho \"window token=$XDG_ACTIVATION_TOKEN\" >> '{self.work}/ran'\n"
+                        "exec foot --app-id=probe-window --title=Probe sleep 600\n")
+            os.chmod(window_probe, 0o755)
+            with open(os.path.join(apps, "probe-window.desktop"), "w") as f:
+                f.write(f"[Desktop Entry]\nType=Application\nName=Probe Window\nIcon=utilities-terminal\nExec={window_probe}\n")
+        if self.frontend in PINS:
+            with open(os.path.join(settings, "maia-apps-pins.json"), "w") as f:
+                json.dump(PINS[self.frontend], f)
 
         # A clean environment: nothing of the session that runs the test
         env = {
@@ -121,11 +147,19 @@ class Harness:
         env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + bus
 
         ini = os.path.join(self.work, "wayfire.ini")
+        windows = self.frontend in WITH_WINDOWS
         with open(ini, "w") as f:
-            f.write("[core]\nplugins = ipc ipc-rules stipc xdg-activation\n\n[output:HEADLESS-1]\nmode = 1280x800@60000\n")
+            plugins = "ipc ipc-rules stipc xdg-activation" + (" plasma-window-management" if windows else "")
+            f.write(f"[core]\nplugins = {plugins}\n\n[output:HEADLESS-1]\nmode = 1280x800@60000\n")
+            if windows:
+                f.write("\n[plasma-window-management]\nallowed_clients = maia-windows-service\n")
         self.ipc_socket = os.path.join(self.run_dir, "wf.sock")
         wenv = dict(env, WLR_BACKENDS="headless", WLR_HEADLESS_OUTPUTS="1", WLR_LIBINPUT_NO_DEVICES="1",
                     WLR_RENDER_DRM_DEVICE="/dev/dri/renderD128", _WAYFIRE_SOCKET=self.ipc_socket)
+        if windows:
+            # Maia's plugin from the build, as the session loads it from the prefix
+            wenv["WAYFIRE_PLUGIN_PATH"] = os.path.join(self.build, "Maia/compositors/wayfire/plasma-window-management")
+            wenv["WAYFIRE_PLUGIN_XML_PATH"] = os.path.join(ROOT, "Maia/compositors/wayfire/plasma-window-management/metadata")
         self.start(["wayfire", "-c", ini], wenv, "wayfire.log")
         self.wait_for(self.ipc_socket, "Wayfire")
         displays = [n for n in os.listdir(self.run_dir) if n.startswith("wayland-") and not n.endswith(".lock")]
@@ -134,6 +168,10 @@ class Harness:
         env["MAIA_APPS_SOCKET"] = os.path.join(self.run_dir, "apps.sock")
         self.start([os.path.join(self.build, "cargo/debug/maia-apps-service")], env, "apps.log")
         self.wait_for(env["MAIA_APPS_SOCKET"], "maia-apps-service")
+        if windows:
+            env["MAIA_WINDOWS_SOCKET"] = os.path.join(self.run_dir, "windows.sock")
+            self.start([os.path.join(self.build, "cargo/debug/maia-windows-service")], env, "windows.log")
+            self.wait_for(env["MAIA_WINDOWS_SOCKET"], "maia-windows-service")
 
         # A copy of the frontend with the tested file in its shell/
         name, test, _ = FRONTENDS[self.frontend]
@@ -207,10 +245,13 @@ class Harness:
         s.close()
         return json.loads(out)
 
-    def click(self, x, y):
+    def click(self, x, y, button="BTN_LEFT"):
         self.ipc("stipc/move_cursor", {"x": x, "y": y})
         time.sleep(0.05)
-        self.ipc("stipc/feed_button", {"combo": "BTN_LEFT", "mode": "full"})
+        self.ipc("stipc/feed_button", {"combo": button, "mode": "full"})
+
+    def right_click(self, x, y):
+        self.click(x, y, "BTN_RIGHT")
 
     def key(self, name):
         self.ipc("stipc/feed_key", {"key": name, "state": True})

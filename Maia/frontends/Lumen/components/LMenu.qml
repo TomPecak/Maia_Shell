@@ -7,10 +7,10 @@ import LumenFrontend
 // (LMenuItem, LMenuSeparator) are stacked in a column. It opens with a short slide and
 // fade (decelerating) and closes with a quick fade (accelerating).
 //
-// The slide and fade run as Animators on the render thread, in sync with the frames of the
-// window (smooth also when the GUI thread is busy or the process has several windows).
-// While an Animator runs, the animated properties keep their old values on the GUI side,
-// so the visibility of the menu is controlled explicitly, not derived from the opacity.
+// The slide and fade are NumberAnimations, not Animators: an Animator drops a frame of every
+// window of the process when it starts (measured: the taskbar missed one each time a menu closed,
+// tests/gui/run.py lumen-pins). The visibility of the menu is controlled explicitly at the end of
+// the animations, not derived from the opacity.
 Item {
     id: menu
 
@@ -59,14 +59,16 @@ Item {
     ParallelAnimation {
         id: openAnimation
 
-        OpacityAnimator {
+        NumberAnimation {
             target: body
+            property: "opacity"
             to: 1
             duration: Theme.durationNormal
             easing.type: Theme.easingEnter
         }
-        YAnimator {
+        NumberAnimation {
             target: body
+            property: "y"
             to: 0
             duration: Theme.durationNormal
             easing.type: Theme.easingEnter
@@ -76,14 +78,16 @@ Item {
     ParallelAnimation {
         id: closeAnimation
 
-        OpacityAnimator {
+        NumberAnimation {
             target: body
+            property: "opacity"
             to: 0
             duration: Theme.durationFast
             easing.type: Theme.easingExit
         }
-        YAnimator {
+        NumberAnimation {
             target: body
+            property: "y"
             to: menu.enterOffset
             duration: Theme.durationFast
             easing.type: Theme.easingExit

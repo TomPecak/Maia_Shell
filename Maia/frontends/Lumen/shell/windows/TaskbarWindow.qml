@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import org.kde.layershell 1.0 as LayerShell
+import Maia.Apps
 import Maia.Windows as Windows
 import Maia.Notifications.Center
 import Maia.Tray
@@ -16,6 +17,11 @@ import LumenFrontend
 // The windows come from the Maia window service (Maia.Windows, Maia/services/windows): its
 // TasksModel has the API of the Plasma task manager (org.kde.taskmanager), the service talks to
 // KWin. Without the service (not started) the taskbar simply shows no windows.
+//
+// The pinned applications (Shell.taskbarPins, a list of the apps service) come first, as on
+// Windows 11: a pinned application keeps its button whether it runs or not, and its window takes
+// that button; the other windows follow. A right click opens the button's menu (AppMenuWindow:
+// pin or unpin, a new window, close).
 Window {
     id: taskbar
 
@@ -90,12 +96,31 @@ Window {
         }
     }
 
-    // One entry per window, in the order the windows were opened
+    // The pinned applications, then one entry per window, in the order the windows were opened
     Windows.TasksModel {
         id: tasksModel
 
         groupMode: Windows.TasksModel.GroupDisabled
         sortMode: Windows.TasksModel.SortManual
+        launchers: Shell.taskbarPins
+    }
+
+    // "Close window" of the button's menu: the row that has the window (rows may have moved since)
+    Connections {
+        target: Shell
+
+        function onCloseTaskRequested(windowIds) {
+            if (!windowIds || windowIds.length === 0)
+                return
+            for (let row = 0; row < tasksModel.count; ++row) {
+                const index = tasksModel.makeModelIndex(row)
+                const ids = tasksModel.data(index, Windows.AbstractTasksModel.WinIdList) || []
+                if (ids.indexOf(windowIds[0]) >= 0) {
+                    tasksModel.requestClose(index)
+                    return
+                }
+            }
+        }
     }
 
     // --- Center: start, search, open windows ---
@@ -121,7 +146,7 @@ Window {
                     size: 22
                     active: startButton.highlighted
                     scale: startButton.pressed ? 0.82 : 1.0
-                    Behavior on scale { ScaleAnimator { duration: Theme.durationFast; easing.type: Theme.easingEnter } }
+                    Behavior on scale { NumberAnimation { duration: Theme.durationFast; easing.type: Theme.easingEnter } }
                 }
             }
         }
@@ -145,19 +170,56 @@ Window {
         Repeater {
             model: tasksModel
 
-            // A click activates the window; on the active window it minimizes it (like Windows)
+            // A click starts a pinned application that does not run, activates a window, and
+            // minimizes the active one (like Windows); a middle click opens a new window of the
+            // application; a right click opens the button's menu
             delegate: TaskbarButton {
+                id: taskButton
+
+                required property var model
+                required property int index
+                // "firefox.desktop"; "" for a window of an application not known
+                readonly property string appId: {
+                    const url = String(model.LauncherUrlWithoutIcon || "")
+                    return url.startsWith("applications:") ? url.substring(13) : ""
+                }
+                readonly property bool launcher: model.IsLauncher === true
+
+                objectName: "task:" + (appId.length > 0 ? appId : model.display)
                 iconSource: model.decoration
-                running: true
+                running: !launcher
                 active: model.IsActive === true
                 Accessible.name: model.display
                 onClicked: {
+                    if (launcher) {
+                        Shell.launchApp(appId, taskbar)
+                        return
+                    }
                     const taskIndex = tasksModel.makeModelIndex(index)
                     if (model.IsActive)
                         tasksModel.requestToggleMinimized(taskIndex)
                     else
                         tasksModel.requestActivate(taskIndex)
                     Shell.closeFlyouts()
+                }
+
+                TapHandler {
+                    acceptedButtons: Qt.MiddleButton
+                    onTapped: Shell.launchApp(taskButton.appId, taskbar)
+                }
+
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onTapped: {
+                        const top = taskButton.mapToItem(null, taskButton.width / 2, 0)
+                        const app = taskButton.appId.length > 0 ? Apps.app(taskButton.appId) : ({})
+                        Shell.openAppMenu({
+                            appId: taskButton.appId,
+                            name: app.name || taskButton.model.AppName || taskButton.model.display,
+                            iconUrl: app.icon || "",
+                            windowIds: taskButton.launcher ? [] : (taskButton.model.WinIdList || [])
+                        }, top.x, taskbar.screenTop + top.y)
+                    }
                 }
             }
         }

@@ -82,6 +82,7 @@ Window {
     WidgetsWindow {}
     DesktopMenuWindow {}
     TrayPopupWindow {}
+    AppMenuWindow {}
     TimerWindow {}
     NotificationPopupsWindow {}
 }

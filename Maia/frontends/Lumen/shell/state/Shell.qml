@@ -68,6 +68,83 @@ QtObject {
         trayMenuItemId = 0
     }
 
+    // --- Pinned applications ---
+
+    // The applications pinned to the taskbar and to the start menu: two lists of the apps service,
+    // Lumen's own (scope Frontend), kept across sessions and the same in every window of the shell.
+    // Lumen names itself for now (TODO.md, item 9). The defaults start a list only once: after that
+    // the user's choice is kept.
+    readonly property PinnedApps taskbarPins: PinnedApps {
+        scope: PinnedApps.Frontend
+        frontend: "org.maia.lumen"
+        panel: "taskbar"
+        defaults: [
+            "org.maia.files.desktop",
+            ["firefox.desktop", "firefox_firefox.desktop", "org.mozilla.firefox.desktop"],
+            "org.maia.settings.desktop"
+        ]
+    }
+
+    readonly property PinnedApps startPins: PinnedApps {
+        scope: PinnedApps.Frontend
+        frontend: "org.maia.lumen"
+        panel: "startMenu"
+        defaults: [
+            "org.maia.files.desktop",
+            ["firefox.desktop", "firefox_firefox.desktop", "org.mozilla.firefox.desktop"],
+            "org.kde.konsole.desktop",
+            "org.kde.kate.desktop",
+            "org.kde.discover.desktop",
+            "org.maia.settings.desktop",
+            ["org.kde.kcalc.desktop", "org.kde.kalk.desktop"],
+            "org.kde.spectacle.desktop",
+            "org.kde.okular.desktop",
+            "org.kde.gwenview.desktop",
+            "org.kde.elisa.desktop",
+            "org.kde.plasma-systemmonitor.desktop"
+        ]
+    }
+
+    // Pins an application to the end of a list, or unpins it
+    function togglePin(pins, appId) {
+        if (!appId)
+            return
+        const report = error => {
+            if (error.length > 0)
+                console.warn("[Lumen] " + appId + ": " + error)
+        }
+        if (pins.ids.includes(appId))
+            pins.unpin(appId, report)
+        else
+            pins.pin(appId, "", report)
+    }
+
+    // --- Context menu of a taskbar button ---
+
+    // The application of the menu: { appId ("" for an application not known), name, iconUrl,
+    // windowIds (none: pinned, not running) }; null while closed
+    property var appMenu: null
+    // Where the menu opens: the button's top centre, in the coordinates of the screen
+    property point appMenuPosition: Qt.point(0, 0)
+
+    // Emitted on every request, also when the menu is already open (it moves to the button)
+    signal appMenuRequested()
+    // "Close window": the taskbar closes the windows of the row that has the first of these
+    signal closeTaskRequested(var windowIds)
+
+    function openAppMenu(entry, x, y) {
+        closeFlyouts()
+        closeTray()
+        closeDesktopMenu()
+        appMenuPosition = Qt.point(x, y)
+        appMenu = entry
+        appMenuRequested()
+    }
+
+    function closeAppMenu() {
+        appMenu = null
+    }
+
     // --- Desktop context menu ---
 
     property bool desktopMenuOpen: false

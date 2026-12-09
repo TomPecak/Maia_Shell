@@ -6,6 +6,7 @@ build's `appMaiaServer`, real input through Wayfire's `stipc`.
 
 ```bash
 Maia/frontends/tests/gui/run.py lumen     # Lumen's start menu
+Maia/frontends/tests/gui/run.py lumen-pins  # Lumen's pinned applications, with real windows
 Maia/frontends/tests/gui/run.py maia      # Maia's App Library
 Maia/frontends/tests/gui/run.py ubuntu    # Ubuntu 24.04's launcher and dock
 Maia/frontends/tests/gui/run.py xpluna    # XPLuna's start menu
@@ -23,6 +24,12 @@ What they check:
   activation token from the compositor;
 - the favourites (Ubuntu's dock, XPLuna's start menu): none at first, then added and removed
   through `FavoritesModel`, and started from there;
+- the pinned applications (Lumen, `lumen-pins`): the taskbar shows the user's pinned list; a
+  pinned application started from it gets its window on its own button, in place; the button's
+  menu unpins it and closes its window (the button stays, not running); the start menu's menu
+  unpins from Start, pins to the taskbar and to Start; the service saves each change. With real
+  windows: the window service, Maia's Wayfire plugin `plasma-window-management` from the build, foot
+  for the window of a fake application;
 - the frames: opening again, switching pages, scrolling, typing, hovering and the animations
   after a start miss no frame (none over 28 ms: at 60 Hz a frame takes 16.7 ms, a missed one about
   33; less is the jitter of the headless compositor). What happens once per process (the
