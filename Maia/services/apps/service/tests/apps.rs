@@ -477,7 +477,7 @@ async fn add_favorite(apps: &app_service::Client, app: &str, before: &str) -> bo
 
 #[test]
 fn favourites() {
-    let settings = |root: &Path| root.join("config/maia").join(maia_apps::favorites::MAIA_VERSION);
+    let settings = |root: &Path| root.join("config/maia").join(maia_apps::settings::MAIA_VERSION);
     let sandbox = Sandbox::start("favorites");
     local(async {
         let apps = sandbox.connect().await;
@@ -592,7 +592,7 @@ async fn unpin(apps: &app_service::Client, frontend: &str, panel: &str, app: &st
 
 #[test]
 fn pinned_lists() {
-    let file = |root: &Path| root.join("config/maia").join(maia_apps::favorites::MAIA_VERSION).join("maia-apps-pins.json");
+    let file = |root: &Path| root.join("config/maia").join(maia_apps::settings::MAIA_VERSION).join("maia-apps-service.json");
     let saved = |root: &Path| -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(file(root)).unwrap()).unwrap() };
     let sandbox = Sandbox::start("pins");
     local(async {
@@ -603,7 +603,7 @@ fn pinned_lists() {
         let defaults: &[&[&str]] = &[&["missing.desktop", "editor.desktop"], &["viewer.desktop"], &["browser.desktop"]];
         let (_taskbar, taskbar) = watch_pins(&apps, PinScope::Frontend, "org.maia.lumen", "taskbar", defaults).await.unwrap();
         taskbar.now(&["editor.desktop", "viewer.desktop", "browser.desktop"]).await;
-        assert_eq!(saved(&sandbox.root)["lists"]["org.maia.lumen/taskbar"], serde_json::json!(["editor.desktop", "viewer.desktop", "browser.desktop"]));
+        assert_eq!(saved(&sandbox.root)["pins"]["org.maia.lumen/taskbar"], serde_json::json!(["editor.desktop", "viewer.desktop", "browser.desktop"]));
 
         // Another shell's defaults do not replace a saved list
         let (_other, other) = watch_pins(&apps, PinScope::Frontend, "org.maia.lumen", "taskbar", &[&["browser.desktop"]]).await.unwrap();
@@ -612,7 +612,7 @@ fn pinned_lists() {
         // Another list: its own, empty without defaults, nothing saved for it
         let (_dock, dock) = watch_pins(&apps, PinScope::Global, "", "dock", &[]).await.unwrap();
         dock.now(&[]).await;
-        assert!(saved(&sandbox.root)["lists"].get("global/dock").is_none());
+        assert!(saved(&sandbox.root)["pins"].get("global/dock").is_none());
         // The same panel name in another frontend is another list
         let (_maia, maia) = watch_pins(&apps, PinScope::Frontend, "org.maia.maia", "taskbar", &[]).await.unwrap();
         maia.now(&[]).await;
@@ -641,9 +641,26 @@ fn pinned_lists() {
         assert!(a && b);
         dock.now(&["viewer.desktop"]).await;
         maia.now(&["editor.desktop"]).await;
-        let lists = &saved(&sandbox.root)["lists"];
+        let lists = &saved(&sandbox.root)["pins"];
         assert_eq!(lists["global/dock"], serde_json::json!(["viewer.desktop"]));
         assert_eq!(lists["org.maia.maia/taskbar"], serde_json::json!(["editor.desktop"]));
         assert_eq!(lists["org.maia.lumen/taskbar"], serde_json::json!(["browser.desktop", "editor.desktop"]));
+
+        // One file for the service: a favourite and a pin changed at once, neither lost
+        let mut favorite = apps.add_favorite_request();
+        favorite.get().set_app("viewer.desktop");
+        favorite.get().set_before("");
+        let (added, pinned) = futures::join!(
+            async { favorite.send().promise.await.unwrap().get().unwrap().get_result().unwrap().get_ok() },
+            pin(&apps, "", "dock", "editor.desktop", "")
+        );
+        assert!(added && pinned);
+        dock.now(&["viewer.desktop", "editor.desktop"]).await;
+        let all = saved(&sandbox.root);
+        assert_eq!(all["favorites"], serde_json::json!(["viewer.desktop"]));
+        assert_eq!(all["pins"]["global/dock"], serde_json::json!(["viewer.desktop", "editor.desktop"]));
+        let dir = file(&sandbox.root).parent().unwrap().to_path_buf();
+        let names: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["maia-apps-service.json"], "the service's settings in its own file only");
     });
 }

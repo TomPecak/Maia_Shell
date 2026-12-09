@@ -29,8 +29,8 @@ def menu_item(items, text):
 
 
 def saved(h, key):
-    with open(os.path.join(h.work, "maia-config", "maia-apps-pins.json")) as f:
-        return json.load(f)["lists"].get(key)
+    with open(os.path.join(h.work, "maia-config", "maia-apps-service.json")) as f:
+        return json.load(f)["pins"].get(key)
 
 
 def run(h, check):
@@ -84,6 +84,8 @@ def run(h, check):
     check(saved(h, "org.maia.lumen/taskbar") == ["probe-zebra.desktop", "probe-window.desktop"], "the new order saved")
 
     # Unpinned while it runs: its button stays, after the pinned
+    time.sleep(0.5)
+    st = h.cmd("state")
     window = button(st, "probe-window.desktop")["at"]
     h.right_click(window["x"], window["y"])
     st = wait(h, "the menu", lambda s: menu_item(s["appMenu"], "Unpin from taskbar"))
@@ -94,9 +96,10 @@ def run(h, check):
     check(st["taskbarPins"] == ["probe-zebra.desktop"] and names(st) == ["probe-zebra.desktop", "probe-window.desktop"],
           "unpinned while it runs: it stays, after the pinned", (st["taskbarPins"], names(st)))
 
-    # A running application dropped among the pinned: pinned there (once the menu has faded: its
-    # window over the screen takes the clicks until then)
-    time.sleep(0.5)
+    # A running application dropped among the pinned: pinned there (once the menu's window is gone:
+    # over the screen, it takes the clicks while it fades)
+    st = wait(h, "the menu gone", lambda s: s["appMenu"] == [])
+    time.sleep(0.2)
     zebra, window = button(st, "probe-zebra.desktop")["at"], button(st, "probe-window.desktop")["at"]
     h.drag(window["x"], window["y"], zebra["x"] - 15, zebra["y"])
     st = wait(h, "pinned by a drop", lambda s: s["taskbarPins"] == ["probe-window.desktop", "probe-zebra.desktop"])
@@ -106,7 +109,9 @@ def run(h, check):
     check(names(st) == ["probe-window.desktop", "probe-zebra.desktop"], "and its button is there", names(st))
     check((button(st, "probe-window.desktop") or {}).get("running"), "still running")
 
-    # The menu of a pinned button: unpin it
+    # The menu of a pinned button: unpin it (where the buttons are once they slid to their places)
+    time.sleep(0.5)
+    st = h.cmd("state")
     zebra = button(st, "probe-zebra.desktop")["at"]
     h.right_click(zebra["x"], zebra["y"])
     st = wait(h, "the menu", lambda s: menu_item(s["appMenu"], "Unpin from taskbar"))
@@ -179,6 +184,7 @@ def run(h, check):
     time.sleep(0.5)
 
     # The running pinned application's menu: close its window; the button stays, not running
+    time.sleep(0.3)
     st = h.cmd("state")
     window = button(st, "probe-window.desktop")["at"]
     h.right_click(window["x"], window["y"])

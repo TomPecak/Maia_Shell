@@ -389,12 +389,13 @@ void TestApps::pinnedApps()
     QCOMPARE(pins.ids(), (QStringList{"zebra.desktop", "editor.desktop"}));
     QTRY_COMPARE(same.ids(), (QStringList{"zebra.desktop", "editor.desktop"}));
     // Saved by the service, in its own file
-    const QString saved = m_root->path() + "/config/maia/" MAIA_VERSION_DIR "/maia-apps-pins.json";
+    // Saved in the service's own file, with its other settings
+    const QString saved = m_root->path() + "/config/maia/" MAIA_VERSION_DIR "/maia-apps-service.json";
     auto savedList = [&] {
         QFile file(saved);
         if (!file.open(QIODevice::ReadOnly))
             return QStringList();
-        const QJsonArray list = QJsonDocument::fromJson(file.readAll()).object().value("lists").toObject().value("org.maia.test/taskbar").toArray();
+        const QJsonArray list = QJsonDocument::fromJson(file.readAll()).object().value("pins").toObject().value("org.maia.test/taskbar").toArray();
         QStringList out;
         for (const QJsonValue &id : list)
             out.append(id.toString());

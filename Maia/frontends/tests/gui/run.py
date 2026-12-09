@@ -48,8 +48,8 @@ WITH_WINDOWS = {"lumen-pins"}
 
 # The pinned applications a test starts with (the service's file, as a user left it)
 PINS = {
-    "lumen-pins": {"lists": {"org.maia.lumen/taskbar": ["probe-window.desktop", "probe-zebra.desktop"],
-                             "org.maia.lumen/startMenu": ["probe-turtle.desktop"]}},
+    "lumen-pins": {"org.maia.lumen/taskbar": ["probe-window.desktop", "probe-zebra.desktop"],
+                   "org.maia.lumen/startMenu": ["probe-turtle.desktop"]},
 }
 
 # Fake applications: they write how they were started (name, activation token)
@@ -129,8 +129,9 @@ class Harness:
             with open(os.path.join(apps, "probe-window.desktop"), "w") as f:
                 f.write(f"[Desktop Entry]\nType=Application\nName=Probe Window\nIcon=utilities-terminal\nExec={window_probe}\n")
         if self.frontend in PINS:
-            with open(os.path.join(settings, "maia-apps-pins.json"), "w") as f:
-                json.dump(PINS[self.frontend], f)
+            # The apps service's own settings file
+            with open(os.path.join(settings, "maia-apps-service.json"), "w") as f:
+                json.dump({"favorites": [], "pins": PINS[self.frontend]}, f)
 
         # A clean environment: nothing of the session that runs the test
         env = {

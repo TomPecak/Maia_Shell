@@ -23,6 +23,7 @@ use crate::index::{self, Dirs, Index};
 use crate::launch;
 use crate::mimeapps;
 use crate::pins;
+use crate::settings::{self, Settings};
 use crate::starter::Starter;
 use crate::terminals;
 
@@ -67,18 +68,6 @@ fn write_result(mut b: result::Builder, outcome: &Result<(), String>) {
     }
 }
 
-/// The favourites, and where they are saved
-pub struct Favorites {
-    pub list: Vec<String>,
-    pub file: PathBuf,
-}
-
-/// The lists of pinned applications, and where they are saved
-pub struct Pins {
-    pub lists: pins::Lists,
-    pub file: PathBuf,
-}
-
 /// The index, the type database, the favourites, the pinned applications and the listeners; on
 /// the event loop's thread
 pub struct Hub {
@@ -86,30 +75,30 @@ pub struct Hub {
     mime: Arc<MimeDb>,
     index: RefCell<Arc<Index>>,
     listeners: RefCell<Vec<(u64, apps_listener::Client)>>,
-    favorites: RefCell<Favorites>,
-    // One change of the favourites at a time: each starts from the list the one before saved
-    favorites_changes: tokio::sync::Mutex<()>,
+    // The service's settings (the favourites, the pinned applications) and their file
+    settings: RefCell<Settings>,
+    settings_file: PathBuf,
+    // One change of the settings at a time: each starts from what the one before saved, and the
+    // file is written whole (a change of the favourites never loses one of the pinned, and back)
+    settings_changes: tokio::sync::Mutex<()>,
     favorites_listeners: RefCell<Vec<(u64, favorites_listener::Client)>>,
-    pins: RefCell<Pins>,
-    // One change of the pinned applications at a time (any list: they share one file)
-    pins_changes: tokio::sync::Mutex<()>,
     // (id, the list's key, listener)
     pins_listeners: RefCell<Vec<(u64, String, pins_listener::Client)>>,
     next_listener: Cell<u64>,
 }
 
 impl Hub {
-    pub fn new(dirs: Dirs, mime: Arc<MimeDb>, index: Index, favorites: Favorites, pins: Pins) -> Rc<Hub> {
+    /// `settings`: read from `settings_file` at the start (settings.rs)
+    pub fn new(dirs: Dirs, mime: Arc<MimeDb>, index: Index, settings: Settings, settings_file: PathBuf) -> Rc<Hub> {
         Rc::new(Hub {
             dirs,
             mime,
             index: RefCell::new(Arc::new(index)),
             listeners: RefCell::new(Vec::new()),
-            favorites: RefCell::new(favorites),
-            favorites_changes: tokio::sync::Mutex::new(()),
+            settings: RefCell::new(settings),
+            settings_file,
+            settings_changes: tokio::sync::Mutex::new(()),
             favorites_listeners: RefCell::new(Vec::new()),
-            pins: RefCell::new(pins),
-            pins_changes: tokio::sync::Mutex::new(()),
             pins_listeners: RefCell::new(Vec::new()),
             next_listener: Cell::new(1),
         })
@@ -212,9 +201,9 @@ impl Hub {
     }
 
     fn favorites_request(&self, listener: &favorites_listener::Client) -> capnp::capability::Request<favorites_listener::favorites_params::Owned, favorites_listener::favorites_results::Owned> {
-        let favorites = self.favorites.borrow();
+        let settings = self.settings.borrow();
         let mut request = listener.favorites_request();
-        set_texts(request.get().init_apps(favorites.list.len() as u32), &favorites.list);
+        set_texts(request.get().init_apps(settings.favorites.len() as u32), &settings.favorites);
         request
     }
 
@@ -243,27 +232,37 @@ impl Hub {
         }
     }
 
-    /// A new list of favourites: saved (on a blocking thread), then told to every listener. Not
-    /// saved: the list stays as it was.
-    async fn change_favorites(hub: &Rc<Hub>, change: impl FnOnce(&[String]) -> Vec<String>) -> Result<(), String> {
-        let _turn = hub.favorites_changes.lock().await;
-        let (list, file) = {
-            let favorites = hub.favorites.borrow();
-            (change(&favorites.list), favorites.file.clone())
-        };
-        if list == hub.favorites.borrow().list {
-            return Ok(());
+    /// The settings changed: `change` gets the saved ones and gives the new ones (None: no change).
+    /// Saved whole on a blocking thread, one change at a time; Some(the settings before) once saved,
+    /// for the caller to tell its listeners. Not saved: the settings stay as they were.
+    async fn change_settings(hub: &Rc<Hub>, change: impl FnOnce(&Settings) -> Option<Settings>) -> Result<Option<Settings>, String> {
+        let _turn = hub.settings_changes.lock().await;
+        let before = hub.settings.borrow().clone();
+        let Some(next) = change(&before) else { return Ok(None) };
+        if next == before {
+            return Ok(None);
         }
-        let saved = list.clone();
-        tokio::task::spawn_blocking(move || favorites::save(&file, &saved)).await.map_err(|e| e.to_string())??;
-        hub.favorites.borrow_mut().list = list;
-        Hub::tell_favorites(hub);
+        let (file, saved) = (hub.settings_file.clone(), next.clone());
+        tokio::task::spawn_blocking(move || settings::save(&file, &saved)).await.map_err(|e| e.to_string())??;
+        *hub.settings.borrow_mut() = next;
+        Ok(Some(before))
+    }
+
+    /// A new list of favourites: saved with the other settings, then told to every listener
+    async fn change_favorites(hub: &Rc<Hub>, change: impl FnOnce(&[String]) -> Vec<String>) -> Result<(), String> {
+        let changed = Hub::change_settings(hub, |settings| {
+            Some(Settings { favorites: change(&settings.favorites), ..settings.clone() })
+        })
+        .await?;
+        if changed.is_some() {
+            Hub::tell_favorites(hub);
+        }
         Ok(())
     }
 
     fn pins_request(&self, key: &str, listener: &pins_listener::Client) -> capnp::capability::Request<pins_listener::pins_params::Owned, pins_listener::pins_results::Owned> {
-        let pins = self.pins.borrow();
-        let list = pins.lists.get(key).map(Vec::as_slice).unwrap_or_default();
+        let settings = self.settings.borrow();
+        let list = settings.pins.get(key).map(Vec::as_slice).unwrap_or_default();
         let mut request = listener.pins_request();
         set_texts(request.get().init_apps(list.len() as u32), list);
         request
@@ -297,25 +296,22 @@ impl Hub {
     }
 
     /// A list changed: `change` gets the saved list (None: never saved) and gives the new one (None:
-    /// no change). Saved on a blocking thread with every other list, then told to the list's
-    /// listeners. Not saved: the lists stay as they were.
+    /// no change). Saved with the other settings, then told to the list's listeners.
     async fn change_pins(hub: &Rc<Hub>, key: &str, change: impl FnOnce(Option<&Vec<String>>) -> Option<Vec<String>>) -> Result<(), String> {
-        let _turn = hub.pins_changes.lock().await;
-        let (lists, file) = {
-            let pins = hub.pins.borrow();
-            let current = pins.lists.get(key);
-            let Some(list) = change(current) else { return Ok(()) };
-            if current == Some(&list) || (current.is_none() && list.is_empty()) {
-                return Ok(());
+        let changed = Hub::change_settings(hub, |settings| {
+            let current = settings.pins.get(key);
+            let list = change(current)?;
+            if current.is_none() && list.is_empty() {
+                return None;
             }
-            let mut lists = pins.lists.clone();
-            lists.insert(key.to_string(), list);
-            (lists, pins.file.clone())
-        };
-        let saved = lists.clone();
-        tokio::task::spawn_blocking(move || pins::save(&file, &saved)).await.map_err(|e| e.to_string())??;
-        hub.pins.borrow_mut().lists = lists;
-        Hub::tell_pins(hub, key);
+            let mut next = settings.clone();
+            next.pins.insert(key.to_string(), list);
+            Some(next)
+        })
+        .await?;
+        if changed.is_some() {
+            Hub::tell_pins(hub, key);
+        }
         Ok(())
     }
 

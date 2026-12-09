@@ -11,10 +11,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use maia_apps::favorites;
 use maia_apps::index::{self, Dirs};
-use maia_apps::pins;
-use maia_apps::rpc::{self, Favorites, Hub, Pins, Service};
+use maia_apps::rpc::{self, Hub, Service};
+use maia_apps::settings;
 use maia_apps::starter::Starter;
 use maia_mime::MimeDb;
 use tokio::signal::unix::{SignalKind, signal};
@@ -74,16 +73,11 @@ async fn accept(listener: tokio::net::UnixListener, bootstrap: capnp::capability
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // The type database and the applications first (a few ms, on a blocking thread)
     let dirs = Dirs::from_env();
-    let settings = favorites::settings_dir(&dirs.config_home);
-    let (mime, apps, favorites, pinned) = {
-        let (dirs, settings) = (dirs.clone(), settings.clone());
+    let settings_dir = settings::settings_dir(&dirs.config_home);
+    let (mime, apps, saved) = {
+        let (dirs, settings_dir) = (dirs.clone(), settings_dir.clone());
         tokio::task::spawn_blocking(move || {
-            (
-                MimeDb::load(&dirs.data, dirs.languages.clone()),
-                index::scan(&dirs),
-                favorites::at_start(&settings),
-                pins::at_start(&settings),
-            )
+            (MimeDb::load(&dirs.data, dirs.languages.clone()), index::scan(&dirs), settings::at_start(&settings_dir))
         })
         .await?
     };
@@ -104,9 +98,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let local = tokio::task::LocalSet::new();
     let result = local
         .run_until(async {
-            let favorites = Favorites { list: favorites, file: favorites::file(&settings) };
-            let pinned = Pins { lists: pinned, file: pins::file(&settings) };
-            let hub = Hub::new(dirs, Arc::new(mime), apps, favorites, pinned);
+            let hub = Hub::new(dirs, Arc::new(mime), apps, saved, settings::file(&settings_dir));
             Hub::watch(&hub);
             let service = Service::client(hub, starter);
             let mut terminate = signal(SignalKind::terminate())?;

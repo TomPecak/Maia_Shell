@@ -116,7 +116,7 @@ interface AppService {
   removeFavorite @10 (app :Text) -> (result :Result);
 
   # The pinned applications of a list: at once, then after every change, while the client keeps
-  # the subscription. An id of an application that is not installed (any more) stays in the list.
+  # the subscription. Kept by the service with its other settings (maia-apps-service.json). An id of an application that is not installed (any more) stays in the list.
   # A list never saved starts as `defaults`: from each group of alternatives ("firefox.desktop",
   # "firefox_firefox.desktop") the first one installed; the list is saved then, so a later change
   # of a shell's defaults leaves the user's list alone.
