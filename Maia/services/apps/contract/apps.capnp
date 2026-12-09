@@ -50,6 +50,30 @@ interface FavoritesListener {
   favorites @0 (apps :List(Text));
 }
 
+interface PinsListener {
+  # The pinned applications of one list again, whole, in the user's order (after every change)
+  pins @0 (apps :List(Text));
+}
+
+# Pinned applications: lists of desktop entry ids that a shell shows on a taskbar, a dock or a
+# start menu, in the user's order. A list is named by its scope and a panel name the shell
+# chooses ("taskbar", "dock", "startMenu"); shells that use the same name in the same scope share
+# the list on purpose.
+enum PinScope {
+  global @0;      # every frontend: "global/<panel>"
+  frontend @1;    # one frontend: "<frontend>/<panel>"
+}
+
+struct PinList {
+  scope @0 :PinScope;
+  # scope frontend: the frontend's stable id ("org.maia.lumen"). For now every frontend names
+  # itself here; once a shell process knows its frontend (TODO.md, item 9) an empty one will mean
+  # the caller's, and only an editor of other frontends' lists (Maia Settings) will name one.
+  frontend @1 :Text;
+  # The panel's name: letters, digits, ".", "_" and "-"
+  panel @2 :Text;
+}
+
 interface Subscription {
   cancel @0 ();             # the same as dropping it
 }
@@ -90,4 +114,14 @@ interface AppService {
   # Before the favourite `before` ("" or not a favourite: at the end); already one: it moves there
   addFavorite @9 (app :Text, before :Text) -> (result :Result);
   removeFavorite @10 (app :Text) -> (result :Result);
+
+  # The pinned applications of a list: at once, then after every change, while the client keeps
+  # the subscription. An id of an application that is not installed (any more) stays in the list.
+  # A list never saved starts as `defaults`: from each group of alternatives ("firefox.desktop",
+  # "firefox_firefox.desktop") the first one installed; the list is saved then, so a later change
+  # of a shell's defaults leaves the user's list alone.
+  watchPins @11 (list :PinList, defaults :List(List(Text)), listener :PinsListener) -> (subscription :Subscription);
+  # Before the pinned `before` ("" or not pinned: at the end); already pinned: it moves there
+  pin @12 (list :PinList, app :Text, before :Text) -> (result :Result);
+  unpin @13 (list :PinList, app :Text) -> (result :Result);
 }

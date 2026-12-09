@@ -3,7 +3,8 @@
 //! The applications of the session and what opens what, for the shells and Maia's apps: the
 //! desktop entries (followed while the session runs), the defaults and associations of types
 //! (mimeapps.list, with the types' parents from shared-mime-info), the user's favourite
-//! applications (favorites.rs), and starting applications with files or URLs and the activation
+//! applications (favorites.rs), the lists of pinned applications of the shells' taskbars, docks
+//! and start menus (pins.rs), and starting applications with files or URLs and the activation
 //! token of the click.
 //!
 //! ```text
@@ -36,6 +37,7 @@ pub mod session_capnp {
 
 pub mod desktop;
 pub mod favorites;
+pub mod pins;
 pub mod index;
 pub mod launch;
 pub mod mimeapps;

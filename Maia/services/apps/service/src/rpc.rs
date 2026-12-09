@@ -1,6 +1,6 @@
 //! The Cap'n Proto side of the service (contract ../contract/apps.capnp): AppService, the bootstrap
-//! capability of the service's socket, and the Hub that keeps the index, the favourites and the
-//! listeners.
+//! capability of the service's socket, and the Hub that keeps the index, the favourites, the
+//! pinned applications and the listeners.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -16,12 +16,13 @@ use notify::{RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 use tokio_util::compat::TokioAsyncReadCompatExt;
 
-use crate::apps_capnp::{app, app_service, apps_listener, favorites_listener, result, subscription};
+use crate::apps_capnp::{app, app_service, apps_listener, favorites_listener, pin_list, pins_listener, result, subscription};
 use crate::desktop::DesktopEntry;
 use crate::favorites;
 use crate::index::{self, Dirs, Index};
 use crate::launch;
 use crate::mimeapps;
+use crate::pins;
 use crate::starter::Starter;
 use crate::terminals;
 
@@ -72,7 +73,14 @@ pub struct Favorites {
     pub file: PathBuf,
 }
 
-/// The index, the type database, the favourites and the listeners; on the event loop's thread
+/// The lists of pinned applications, and where they are saved
+pub struct Pins {
+    pub lists: pins::Lists,
+    pub file: PathBuf,
+}
+
+/// The index, the type database, the favourites, the pinned applications and the listeners; on
+/// the event loop's thread
 pub struct Hub {
     dirs: Dirs,
     mime: Arc<MimeDb>,
@@ -82,11 +90,16 @@ pub struct Hub {
     // One change of the favourites at a time: each starts from the list the one before saved
     favorites_changes: tokio::sync::Mutex<()>,
     favorites_listeners: RefCell<Vec<(u64, favorites_listener::Client)>>,
+    pins: RefCell<Pins>,
+    // One change of the pinned applications at a time (any list: they share one file)
+    pins_changes: tokio::sync::Mutex<()>,
+    // (id, the list's key, listener)
+    pins_listeners: RefCell<Vec<(u64, String, pins_listener::Client)>>,
     next_listener: Cell<u64>,
 }
 
 impl Hub {
-    pub fn new(dirs: Dirs, mime: Arc<MimeDb>, index: Index, favorites: Favorites) -> Rc<Hub> {
+    pub fn new(dirs: Dirs, mime: Arc<MimeDb>, index: Index, favorites: Favorites, pins: Pins) -> Rc<Hub> {
         Rc::new(Hub {
             dirs,
             mime,
@@ -95,6 +108,9 @@ impl Hub {
             favorites: RefCell::new(favorites),
             favorites_changes: tokio::sync::Mutex::new(()),
             favorites_listeners: RefCell::new(Vec::new()),
+            pins: RefCell::new(pins),
+            pins_changes: tokio::sync::Mutex::new(()),
+            pins_listeners: RefCell::new(Vec::new()),
             next_listener: Cell::new(1),
         })
     }
@@ -245,9 +261,68 @@ impl Hub {
         Ok(())
     }
 
+    fn pins_request(&self, key: &str, listener: &pins_listener::Client) -> capnp::capability::Request<pins_listener::pins_params::Owned, pins_listener::pins_results::Owned> {
+        let pins = self.pins.borrow();
+        let list = pins.lists.get(key).map(Vec::as_slice).unwrap_or_default();
+        let mut request = listener.pins_request();
+        set_texts(request.get().init_apps(list.len() as u32), list);
+        request
+    }
+
+    fn add_pins_listener(hub: &Rc<Hub>, key: String, listener: pins_listener::Client) -> u64 {
+        let id = hub.next_id();
+        let request = hub.pins_request(&key, &listener);
+        hub.pins_listeners.borrow_mut().push((id, key, listener));
+        tokio::task::spawn_local(async move {
+            let _ = request.send().promise.await;
+        });
+        id
+    }
+
+    /// The listeners of one list hear it again
+    fn tell_pins(hub: &Rc<Hub>, key: &str) {
+        let listeners: Vec<(u64, pins_listener::Client)> =
+            hub.pins_listeners.borrow().iter().filter(|(_, k, _)| k == key).map(|(i, _, l)| (*i, l.clone())).collect();
+        for (id, listener) in listeners {
+            let request = hub.pins_request(key, &listener);
+            let weak = Rc::downgrade(hub);
+            tokio::task::spawn_local(async move {
+                if request.send().promise.await.is_err() {
+                    if let Some(hub) = weak.upgrade() {
+                        hub.pins_listeners.borrow_mut().retain(|(i, _, _)| *i != id);
+                    }
+                }
+            });
+        }
+    }
+
+    /// A list changed: `change` gets the saved list (None: never saved) and gives the new one (None:
+    /// no change). Saved on a blocking thread with every other list, then told to the list's
+    /// listeners. Not saved: the lists stay as they were.
+    async fn change_pins(hub: &Rc<Hub>, key: &str, change: impl FnOnce(Option<&Vec<String>>) -> Option<Vec<String>>) -> Result<(), String> {
+        let _turn = hub.pins_changes.lock().await;
+        let (lists, file) = {
+            let pins = hub.pins.borrow();
+            let current = pins.lists.get(key);
+            let Some(list) = change(current) else { return Ok(()) };
+            if current == Some(&list) || (current.is_none() && list.is_empty()) {
+                return Ok(());
+            }
+            let mut lists = pins.lists.clone();
+            lists.insert(key.to_string(), list);
+            (lists, pins.file.clone())
+        };
+        let saved = lists.clone();
+        tokio::task::spawn_blocking(move || pins::save(&file, &saved)).await.map_err(|e| e.to_string())??;
+        hub.pins.borrow_mut().lists = lists;
+        Hub::tell_pins(hub, key);
+        Ok(())
+    }
+
     fn drop_listener(&self, id: u64) {
         self.listeners.borrow_mut().retain(|(i, _)| *i != id);
         self.favorites_listeners.borrow_mut().retain(|(i, _)| *i != id);
+        self.pins_listeners.borrow_mut().retain(|(i, _, _)| *i != id);
     }
 }
 
@@ -505,6 +580,62 @@ impl app_service::Server for Service {
         Ok(())
     }
 
+    async fn watch_pins(self: Rc<Self>, params: app_service::WatchPinsParams, mut results: app_service::WatchPinsResults) -> Result<(), capnp::Error> {
+        let params = params.get()?;
+        let key = pin_key(params.get_list()?)?.map_err(capnp::Error::failed)?;
+        let mut defaults: Vec<Vec<String>> = Vec::new();
+        for group in params.get_defaults()? {
+            defaults.push(texts(group)?);
+        }
+        // A list never saved starts as the shell's defaults, saved at once
+        if !defaults.is_empty() {
+            let index = self.hub.index();
+            let seeded = Hub::change_pins(&self.hub, &key, |current| match current {
+                Some(_) => None,
+                None => Some(pins::from_defaults(&defaults, |app| index.get(app).is_some())),
+            })
+            .await;
+            if let Err(error) = seeded {
+                eprintln!("maia-apps-service: pinned applications of {key} not saved: {error}");
+            }
+        }
+        let id = Hub::add_pins_listener(&self.hub, key, params.get_listener()?);
+        results.get().set_subscription(capnp_rpc::new_client(Handle { hub: Rc::downgrade(&self.hub), id }));
+        Ok(())
+    }
+
+    async fn pin(self: Rc<Self>, params: app_service::PinParams, mut results: app_service::PinResults) -> Result<(), capnp::Error> {
+        let params = params.get()?;
+        let (app, before) = (text(params.get_app())?, text(params.get_before())?);
+        // Only an installed application is pinned (it stays pinned after it is removed)
+        let outcome = match (pin_key(params.get_list()?)?, self.favorite_id(&app)) {
+            (Err(error), _) | (_, Err(error)) => Err(error),
+            (Ok(_), Ok(())) if self.hub.index().get(&app).is_none() => Err(format!("“{app}” is not installed")),
+            (Ok(key), Ok(())) => {
+                Hub::change_pins(&self.hub, &key, |current| Some(pins::insert(current.map(Vec::as_slice).unwrap_or_default(), &app, &before))).await
+            }
+        };
+        if let Err(error) = &outcome {
+            eprintln!("maia-apps-service: not pinned: {error}");
+        }
+        write_result(results.get().init_result(), &outcome);
+        Ok(())
+    }
+
+    async fn unpin(self: Rc<Self>, params: app_service::UnpinParams, mut results: app_service::UnpinResults) -> Result<(), capnp::Error> {
+        let params = params.get()?;
+        let app = text(params.get_app())?;
+        let outcome = match pin_key(params.get_list()?)? {
+            Err(error) => Err(error),
+            Ok(key) => Hub::change_pins(&self.hub, &key, |current| current.map(|list| pins::remove(list, &app))).await,
+        };
+        if let Err(error) = &outcome {
+            eprintln!("maia-apps-service: not unpinned: {error}");
+        }
+        write_result(results.get().init_result(), &outcome);
+        Ok(())
+    }
+
     async fn remove_favorite(self: Rc<Self>, params: app_service::RemoveFavoriteParams, mut results: app_service::RemoveFavoriteResults) -> Result<(), capnp::Error> {
         let app = text(params.get()?.get_app())?;
         let outcome = Hub::change_favorites(&self.hub, |list| favorites::remove(list, &app)).await;
@@ -514,6 +645,15 @@ impl app_service::Server for Service {
         write_result(results.get().init_result(), &outcome);
         Ok(())
     }
+}
+
+/// The key of a list in a request ("global/dock", "org.maia.lumen/taskbar")
+fn pin_key(list: pin_list::Reader) -> capnp::Result<Result<String, String>> {
+    let scope = match list.get_scope()? {
+        crate::apps_capnp::PinScope::Global => pins::Scope::Global,
+        crate::apps_capnp::PinScope::Frontend => pins::Scope::Frontend,
+    };
+    Ok(pins::key(scope, &text(list.get_frontend())?, &text(list.get_panel())?))
 }
 
 impl Service {

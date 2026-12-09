@@ -13,7 +13,8 @@ use std::sync::Arc;
 
 use maia_apps::favorites;
 use maia_apps::index::{self, Dirs};
-use maia_apps::rpc::{self, Favorites, Hub, Service};
+use maia_apps::pins;
+use maia_apps::rpc::{self, Favorites, Hub, Pins, Service};
 use maia_apps::starter::Starter;
 use maia_mime::MimeDb;
 use tokio::signal::unix::{SignalKind, signal};
@@ -74,10 +75,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // The type database and the applications first (a few ms, on a blocking thread)
     let dirs = Dirs::from_env();
     let settings = favorites::settings_dir(&dirs.config_home);
-    let (mime, apps, favorites) = {
+    let (mime, apps, favorites, pinned) = {
         let (dirs, settings) = (dirs.clone(), settings.clone());
         tokio::task::spawn_blocking(move || {
-            (MimeDb::load(&dirs.data, dirs.languages.clone()), index::scan(&dirs), favorites::at_start(&settings))
+            (
+                MimeDb::load(&dirs.data, dirs.languages.clone()),
+                index::scan(&dirs),
+                favorites::at_start(&settings),
+                pins::at_start(&settings),
+            )
         })
         .await?
     };
@@ -99,7 +105,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let result = local
         .run_until(async {
             let favorites = Favorites { list: favorites, file: favorites::file(&settings) };
-            let hub = Hub::new(dirs, Arc::new(mime), apps, favorites);
+            let pinned = Pins { lists: pinned, file: pins::file(&settings) };
+            let hub = Hub::new(dirs, Arc::new(mime), apps, favorites, pinned);
             Hub::watch(&hub);
             let service = Service::client(hub, starter);
             let mut terminate = signal(SignalKind::terminate())?;

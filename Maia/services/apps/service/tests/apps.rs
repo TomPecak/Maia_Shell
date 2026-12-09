@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use capnp_rpc::{RpcSystem, rpc_twoparty_capnp::Side, twoparty};
 use futures::AsyncReadExt;
-use maia_apps::apps_capnp::{app_service, apps_listener, favorites_listener};
+use maia_apps::apps_capnp::{app_service, apps_listener, favorites_listener, pins_listener, PinScope};
 use tokio_util::compat::TokioAsyncReadCompatExt;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -514,5 +514,136 @@ fn favourites() {
         let saved = std::fs::read_to_string(settings(&sandbox.root).join("maia-apps-service.json")).unwrap();
         let value: serde_json::Value = serde_json::from_str(&saved).unwrap();
         assert_eq!(value["favorites"], serde_json::json!(["viewer.desktop", "editor.desktop"]));
+    });
+}
+
+#[derive(Clone, Default)]
+struct PinsSeen(Rc<RefCell<Vec<Vec<String>>>>);
+
+impl pins_listener::Server for PinsSeen {
+    async fn pins(self: Rc<Self>, params: pins_listener::PinsParams, _: pins_listener::PinsResults) -> Result<(), capnp::Error> {
+        let ids = params.get()?.get_apps()?.iter().map(|a| a.unwrap().to_string().unwrap()).collect();
+        self.0.borrow_mut().push(ids);
+        Ok(())
+    }
+}
+
+impl PinsSeen {
+    async fn now(&self, expected: &[&str]) {
+        let started = Instant::now();
+        while self.0.borrow().last().map(|l| l.as_slice() != expected).unwrap_or(true) {
+            assert!(started.elapsed() < TIMEOUT, "pinned {:?}, not {expected:?}", self.0.borrow().last());
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    fn lists(&self) -> usize {
+        self.0.borrow().len()
+    }
+}
+
+fn set_list(mut list: maia_apps::apps_capnp::pin_list::Builder, scope: PinScope, frontend: &str, panel: &str) {
+    list.set_scope(scope);
+    list.set_frontend(frontend);
+    list.set_panel(panel);
+}
+
+/// (the subscription, what the listener heard); Err: the watch was refused
+async fn watch_pins(
+    apps: &app_service::Client,
+    scope: PinScope,
+    frontend: &str,
+    panel: &str,
+    defaults: &[&[&str]],
+) -> Result<(maia_apps::apps_capnp::subscription::Client, PinsSeen), capnp::Error> {
+    let seen = PinsSeen::default();
+    let mut request = apps.watch_pins_request();
+    set_list(request.get().init_list(), scope, frontend, panel);
+    {
+        let mut groups = request.get().init_defaults(defaults.len() as u32);
+        for (i, group) in defaults.iter().enumerate() {
+            let mut ids = groups.reborrow().init(i as u32, group.len() as u32);
+            for (j, id) in group.iter().enumerate() {
+                ids.set(j as u32, id);
+            }
+        }
+    }
+    request.get().set_listener(capnp_rpc::new_client(seen.clone()));
+    let reply = request.send().promise.await?;
+    Ok((reply.get()?.get_subscription()?, seen))
+}
+
+async fn pin(apps: &app_service::Client, frontend: &str, panel: &str, app: &str, before: &str) -> bool {
+    let mut request = apps.pin_request();
+    let scope = if frontend.is_empty() { PinScope::Global } else { PinScope::Frontend };
+    set_list(request.get().init_list(), scope, frontend, panel);
+    request.get().set_app(app);
+    request.get().set_before(before);
+    request.send().promise.await.unwrap().get().unwrap().get_result().unwrap().get_ok()
+}
+
+async fn unpin(apps: &app_service::Client, frontend: &str, panel: &str, app: &str) -> bool {
+    let mut request = apps.unpin_request();
+    let scope = if frontend.is_empty() { PinScope::Global } else { PinScope::Frontend };
+    set_list(request.get().init_list(), scope, frontend, panel);
+    request.get().set_app(app);
+    request.send().promise.await.unwrap().get().unwrap().get_result().unwrap().get_ok()
+}
+
+#[test]
+fn pinned_lists() {
+    let file = |root: &Path| root.join("config/maia").join(maia_apps::favorites::MAIA_VERSION).join("maia-apps-pins.json");
+    let saved = |root: &Path| -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(file(root)).unwrap()).unwrap() };
+    let sandbox = Sandbox::start("pins");
+    local(async {
+        let apps = sandbox.connect().await;
+
+        // A list never saved starts as the shell's defaults (the first installed of each group),
+        // saved at once
+        let defaults: &[&[&str]] = &[&["missing.desktop", "editor.desktop"], &["viewer.desktop"], &["browser.desktop"]];
+        let (_taskbar, taskbar) = watch_pins(&apps, PinScope::Frontend, "org.maia.lumen", "taskbar", defaults).await.unwrap();
+        taskbar.now(&["editor.desktop", "viewer.desktop", "browser.desktop"]).await;
+        assert_eq!(saved(&sandbox.root)["lists"]["org.maia.lumen/taskbar"], serde_json::json!(["editor.desktop", "viewer.desktop", "browser.desktop"]));
+
+        // Another shell's defaults do not replace a saved list
+        let (_other, other) = watch_pins(&apps, PinScope::Frontend, "org.maia.lumen", "taskbar", &[&["browser.desktop"]]).await.unwrap();
+        other.now(&["editor.desktop", "viewer.desktop", "browser.desktop"]).await;
+
+        // Another list: its own, empty without defaults, nothing saved for it
+        let (_dock, dock) = watch_pins(&apps, PinScope::Global, "", "dock", &[]).await.unwrap();
+        dock.now(&[]).await;
+        assert!(saved(&sandbox.root)["lists"].get("global/dock").is_none());
+        // The same panel name in another frontend is another list
+        let (_maia, maia) = watch_pins(&apps, PinScope::Frontend, "org.maia.maia", "taskbar", &[]).await.unwrap();
+        maia.now(&[]).await;
+
+        // Moving and unpinning: every listener of the list hears it, the others nothing
+        let heard_by_dock = dock.lists();
+        assert!(pin(&apps, "org.maia.lumen", "taskbar", "browser.desktop", "editor.desktop").await);
+        taskbar.now(&["browser.desktop", "editor.desktop", "viewer.desktop"]).await;
+        other.now(&["browser.desktop", "editor.desktop", "viewer.desktop"]).await;
+        assert!(unpin(&apps, "org.maia.lumen", "taskbar", "viewer.desktop").await);
+        taskbar.now(&["browser.desktop", "editor.desktop"]).await;
+        assert_eq!(dock.lists(), heard_by_dock);
+        assert!(maia.0.borrow().iter().all(|list| list.is_empty()));
+
+        // Only installed applications, valid names
+        assert!(!pin(&apps, "org.maia.lumen", "taskbar", "missing.desktop", "").await);
+        assert!(!pin(&apps, "org.maia.lumen", "a/b", "editor.desktop", "").await);
+        assert!(!pin(&apps, "global", "taskbar", "editor.desktop", "").await);
+        assert!(watch_pins(&apps, PinScope::Frontend, "", "taskbar", &[]).await.is_err());
+
+        // Two lists changed at once: both saved (they share the file)
+        let (a, b) = futures::join!(
+            pin(&apps, "", "dock", "viewer.desktop", ""),
+            pin(&apps, "org.maia.maia", "taskbar", "editor.desktop", "")
+        );
+        assert!(a && b);
+        dock.now(&["viewer.desktop"]).await;
+        maia.now(&["editor.desktop"]).await;
+        let lists = &saved(&sandbox.root)["lists"];
+        assert_eq!(lists["global/dock"], serde_json::json!(["viewer.desktop"]));
+        assert_eq!(lists["org.maia.maia/taskbar"], serde_json::json!(["editor.desktop"]));
+        assert_eq!(lists["org.maia.lumen/taskbar"], serde_json::json!(["browser.desktop", "editor.desktop"]));
     });
 }
