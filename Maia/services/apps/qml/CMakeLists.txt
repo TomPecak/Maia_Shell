@@ -1,7 +1,8 @@
 # QML module Maia.Apps: Apps (what opens a type, opening files and URLs, launching with the
 # activation token of the click, the user's choice of a default), AppsModel (the applications, to
-# choose from, to search) and FavoritesModel (the user's favourites), over the AppService of the
-# apps service. For the shells and the apps.
+# choose from, to search), FavoritesModel (the user's favourites) and PinnedApps (the applications
+# pinned to a taskbar, a dock or a start menu), over the AppService of the apps service. For the
+# shells and the apps.
 #
 # No user interface. An installed QML module (cmake/MaiaQmlModule.cmake); Cap'n Proto
 # (3rdparty/capnproto, static) runs in the connection's own thread.
@@ -26,6 +27,7 @@ qt_add_qml_module(MaiaApps
         Apps.h Apps.cpp
         AppsModel.h AppsModel.cpp
         FavoritesModel.h FavoritesModel.cpp
+        PinnedApps.h PinnedApps.cpp
 )
 
 # C++ code of the contract (shared with the Rust service); also links Maia::CapnProto

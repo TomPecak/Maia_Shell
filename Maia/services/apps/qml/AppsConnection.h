@@ -5,7 +5,10 @@
 //
 // The applications come whole at the start of a connection and again after every change of the
 // desktop entries (apps()), the user's favourites (desktop entry ids, in the user's order) likewise;
-// both stay while the service is away. Requests are answered in the GUI
+// both stay while the service is away. The lists of pinned applications (pins()) are watched once
+// asked for, one subscription per list shared by everyone who shows it, and again after a new
+// connection. A change of one is shown at once: the list changes here before the service answers,
+// and an error puts back what the service says. Requests are answered in the GUI
 // thread by a callback; a `context` object that is gone by then drops the answer.
 //
 // Socket: $MAIA_APPS_SOCKET, or $XDG_RUNTIME_DIR/maia/apps-$WAYLAND_DISPLAY.sock
@@ -19,7 +22,11 @@
 #include <QStringList>
 #include <QVariantMap>
 
+#include <QHash>
+
 #include <functional>
+#include <map>
+#include <mutex>
 #include <memory>
 #include <optional>
 
@@ -50,6 +57,17 @@ struct AppData {
 Q_DECLARE_TYPEINFO(MaiaApps::AppData, Q_RELOCATABLE_TYPE);
 
 namespace MaiaApps {
+
+// The name of a list of pinned applications (Contract::PinList)
+struct PinListName {
+    enum class Scope { Global, Frontend };
+    Scope scope = Scope::Frontend;
+    QString frontend; // scope Frontend: "org.maia.lumen" (for now each frontend names itself: TODO.md 9)
+    QString panel; // "taskbar", "dock", "startMenu"
+
+    // "global/<panel>" or "<frontend>/<panel>", as the service names the list
+    QString key() const;
+};
 
 class AppsConnection final : public ServiceLink
 {
@@ -86,9 +104,19 @@ public:
     void addFavorite(const QString &app, const QString &before, QObject *context, Done done);
     void removeFavorite(const QString &app, QObject *context, Done done);
 
+    // The pinned applications of a list (ids in the user's order, installed or not), watched from
+    // the first call on; `defaults` (groups of alternatives) start a list never saved. The key.
+    QString watchPins(const PinListName &name, const QList<QStringList> &defaults);
+    QStringList pins(const QString &key) const;
+    // Before `before` ("": at the end); already pinned: moved there. Shown at once.
+    void pin(const QString &key, const QString &app, const QString &before, QObject *context, Done done);
+    void unpin(const QString &key, const QString &app, QObject *context, Done done);
+
 Q_SIGNALS:
     void appsChanged();
     void favoritesChanged();
+    // The pinned applications of a list changed (what pins(key) gives)
+    void pinsChanged(const QString &key);
 
 protected:
     void connected(capnp::Capability::Client bootstrap, kj::TaskSet &tasks) override;
@@ -108,6 +136,27 @@ private:
     std::optional<Contract::AppService::Client> m_service;
     std::optional<Contract::Subscription::Client> m_subscription;
     std::optional<Contract::Subscription::Client> m_favoritesSubscription;
+    std::map<QString, Contract::Subscription::Client> m_pinSubscriptions;
+
+    // The lists watched in this process: GUI thread
+    struct PinState {
+        QStringList service; // what the service said (with the changes it confirmed)
+        QStringList shown; // with the changes not answered yet
+        int pending = 0;
+    };
+    QHash<QString, PinState> m_pins;
+    friend class PinsListenerImpl;
+    void setServicePins(const QString &key, const QStringList &list);
+    void changePins(const QString &key, std::function<QStringList(const QStringList &)> change,
+                    std::function<kj::Promise<QString>()> send, QObject *context, Done done);
+    // What to watch, for the KJ thread (a new connection watches all again)
+    struct PinWatch {
+        PinListName name;
+        QList<QStringList> defaults;
+    };
+    void watchPinsNow(const QString &key, const PinWatch &watch, kj::TaskSet &tasks);
+    mutable std::mutex m_pinWatchesMutex;
+    QHash<QString, PinWatch> m_pinWatches;
 };
 
 } // namespace MaiaApps

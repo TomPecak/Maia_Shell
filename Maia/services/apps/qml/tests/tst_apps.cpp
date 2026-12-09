@@ -9,11 +9,15 @@
 #include "AppsConnection.h"
 #include "AppsModel.h"
 #include "FavoritesModel.h"
+#include "PinnedApps.h"
 
 #include <JsFunction.h>
 
 #include <QAbstractItemModelTester>
 #include <QJSEngine>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -39,6 +43,7 @@ private Q_SLOTS:
     void launchingAndOpening();
     void aNewApplication();
     void favourites();
+    void pinnedApps();
     void folding();
     void searching();
     void searchResultsOnly();
@@ -296,6 +301,106 @@ void TestApps::favourites()
     QVERIFY(favorites.ids().isEmpty());
     // Saved by the service, in its own file of the settings
     QVERIFY(QFile::exists(m_root->path() + "/config/maia/" MAIA_VERSION_DIR "/maia-apps-service.json"));
+}
+
+void TestApps::pinnedApps()
+{
+    auto ids = [](const AppsModel &model) {
+        QStringList out;
+        for (int row = 0; row < model.count(); ++row)
+            out.append(model.data(model.index(row), AppsModel::IdRole).toString());
+        return out;
+    };
+    auto make = [](PinnedApps &pins, PinnedApps::Scope scope, const QString &frontend, const QString &panel,
+                   const QVariantList &defaults) {
+        pins.classBegin();
+        pins.setScope(scope);
+        pins.setFrontend(frontend);
+        pins.setPanel(panel);
+        pins.setDefaults(defaults);
+        pins.componentComplete();
+    };
+
+    // A list never saved starts as the defaults: the first installed of each group
+    PinnedApps pins;
+    QAbstractItemModelTester tester(&pins, QAbstractItemModelTester::FailureReportingMode::QtTest);
+    QSignalSpy resets(&pins, &QAbstractItemModel::modelReset);
+    make(pins, PinnedApps::Frontend, "org.maia.test", "taskbar",
+         {QStringList{"missing.desktop", "editor.desktop"}, QStringLiteral("viewer.desktop")});
+    QTRY_COMPARE(pins.ids(), (QStringList{"editor.desktop", "viewer.desktop"}));
+    QCOMPARE(ids(pins), (QStringList{"editor.desktop", "viewer.desktop"}));
+    QCOMPARE(pins.launcherUrls(), (QStringList{"applications:editor.desktop", "applications:viewer.desktop"}));
+
+    // Shown at once, before the service answers, and never back while it does
+    QList<QStringList> shown;
+    connect(&pins, &PinnedApps::idsChanged, this, [&] { shown.append(pins.ids()); });
+    QSignalSpy inserted(&pins, &QAbstractItemModel::rowsInserted);
+    pins.pin("zebra.desktop", "editor.desktop");
+    QCOMPARE(pins.ids(), (QStringList{"zebra.desktop", "editor.desktop", "viewer.desktop"}));
+    QCOMPARE(inserted.count(), 1);
+    pins.pin("viewer.desktop", "zebra.desktop");
+    QCOMPARE(pins.ids(), (QStringList{"viewer.desktop", "zebra.desktop", "editor.desktop"}));
+    QTest::qWait(300);
+    QCOMPARE(pins.ids(), (QStringList{"viewer.desktop", "zebra.desktop", "editor.desktop"}));
+    for (const QStringList &list : std::as_const(shown))
+        QVERIFY2(list.contains("zebra.desktop"), qPrintable(list.join(',')));
+    QCOMPARE(resets.count(), 0);
+
+    // Another model of the same list sees it at once (one subscription); other defaults do not
+    // replace a saved list
+    PinnedApps same;
+    make(same, PinnedApps::Frontend, "org.maia.test", "taskbar", {QStringLiteral("browser.desktop")});
+    QCOMPARE(same.ids(), pins.ids());
+    // The same panel, another scope or frontend: other lists
+    PinnedApps global;
+    make(global, PinnedApps::Global, "org.maia.test", "taskbar", {});
+    PinnedApps otherFrontend;
+    make(otherFrontend, PinnedApps::Frontend, "org.maia.other", "taskbar", {});
+    QTest::qWait(200);
+    QVERIFY(global.ids().isEmpty());
+    QVERIFY(otherFrontend.ids().isEmpty());
+
+    // Refused: shown at once, then what the service has, and the callback says why
+    QJSEngine engine;
+    engine.globalObject().setProperty("pins", engine.newQObject(&pins));
+    engine.setObjectOwnership(&pins, QJSEngine::CppOwnership);
+    QJSValue call = engine.evaluate("pins.pin('missing.desktop', '', function (error) { refused = error })");
+    QVERIFY2(!call.isError(), qPrintable(call.toString()));
+    QTRY_VERIFY(engine.globalObject().hasProperty("refused"));
+    QVERIFY(engine.globalObject().property("refused").toString().contains("not installed"));
+    QCOMPARE(pins.ids(), (QStringList{"viewer.desktop", "zebra.desktop", "editor.desktop"}));
+
+    // Uninstalled: no row and no launcher, still pinned
+    const QString zebra = m_root->path() + "/data/applications/zebra.desktop";
+    QFile entry(zebra);
+    QVERIFY(entry.open(QIODevice::ReadOnly));
+    const QByteArray text = entry.readAll();
+    entry.close();
+    QVERIFY(QFile::remove(zebra));
+    QTRY_COMPARE_WITH_TIMEOUT(ids(pins), (QStringList{"viewer.desktop", "editor.desktop"}), 5000);
+    QCOMPARE(pins.launcherUrls(), (QStringList{"applications:viewer.desktop", "applications:editor.desktop"}));
+    QVERIFY(pins.ids().contains("zebra.desktop"));
+    QVERIFY(entry.open(QIODevice::WriteOnly));
+    entry.write(text);
+    entry.close();
+    QTRY_COMPARE_WITH_TIMEOUT(ids(pins), (QStringList{"viewer.desktop", "zebra.desktop", "editor.desktop"}), 5000);
+
+    pins.unpin("viewer.desktop");
+    QCOMPARE(pins.ids(), (QStringList{"zebra.desktop", "editor.desktop"}));
+    QTRY_COMPARE(same.ids(), (QStringList{"zebra.desktop", "editor.desktop"}));
+    // Saved by the service, in its own file
+    const QString saved = m_root->path() + "/config/maia/" MAIA_VERSION_DIR "/maia-apps-pins.json";
+    auto savedList = [&] {
+        QFile file(saved);
+        if (!file.open(QIODevice::ReadOnly))
+            return QStringList();
+        const QJsonArray list = QJsonDocument::fromJson(file.readAll()).object().value("lists").toObject().value("org.maia.test/taskbar").toArray();
+        QStringList out;
+        for (const QJsonValue &id : list)
+            out.append(id.toString());
+        return out;
+    };
+    QTRY_COMPARE(savedList(), (QStringList{"zebra.desktop", "editor.desktop"}));
 }
 
 void TestApps::folding()
