@@ -1,6 +1,7 @@
 """Lumen's pinned applications (run.py lumen-pins): the taskbar's pinned buttons, starting one (its
-window takes its button), the button's menu (unpin, close the window), the start menu's menu
-(unpin from Start, pin to the taskbar, pin to Start), the frames meanwhile"""
+window takes its button), dragging (another order; a running application dropped among the pinned
+is pinned), the button's menu (unpin, close the window), the start menu's menu (unpin from Start,
+pin to the taskbar, pin to Start) and dragging its tiles, the frames meanwhile"""
 import json
 import os
 import time
@@ -70,7 +71,43 @@ def run(h, check):
     check.launched(h.ran(2), "zebra")
     check.smooth(stats, "the taskbar at a click on a pinned button")
 
+    # Dragging: a pinned button dropped before another one
+    st = h.cmd("state")
+    zebra, window = button(st, "probe-zebra.desktop")["at"], button(st, "probe-window.desktop")["at"]
+    h.cmd("record")
+    h.drag(zebra["x"], zebra["y"], window["x"] - 15, window["y"])
+    st = wait(h, "dropped", lambda s: s["taskbarPins"] == ["probe-zebra.desktop", "probe-window.desktop"])
+    check.smooth(h.cmd("stop"), "the taskbar while a button is dragged")
+    check(st["taskbarPins"] == ["probe-zebra.desktop", "probe-window.desktop"], "dragged before another: pinned there", st["taskbarPins"])
+    st = wait(h, "in place", lambda s: names(s) == ["probe-zebra.desktop", "probe-window.desktop"])
+    check(names(st) == ["probe-zebra.desktop", "probe-window.desktop"], "the buttons in the new order", names(st))
+    check(saved(h, "org.maia.lumen/taskbar") == ["probe-zebra.desktop", "probe-window.desktop"], "the new order saved")
+
+    # Unpinned while it runs: its button stays, after the pinned
+    window = button(st, "probe-window.desktop")["at"]
+    h.right_click(window["x"], window["y"])
+    st = wait(h, "the menu", lambda s: menu_item(s["appMenu"], "Unpin from taskbar"))
+    item = menu_item(st["appMenu"], "Unpin from taskbar")
+    if item:
+        h.click(item["at"]["x"], item["at"]["y"])
+    st = wait(h, "unpinned", lambda s: s["taskbarPins"] == ["probe-zebra.desktop"])
+    check(st["taskbarPins"] == ["probe-zebra.desktop"] and names(st) == ["probe-zebra.desktop", "probe-window.desktop"],
+          "unpinned while it runs: it stays, after the pinned", (st["taskbarPins"], names(st)))
+
+    # A running application dropped among the pinned: pinned there (once the menu has faded: its
+    # window over the screen takes the clicks until then)
+    time.sleep(0.5)
+    zebra, window = button(st, "probe-zebra.desktop")["at"], button(st, "probe-window.desktop")["at"]
+    h.drag(window["x"], window["y"], zebra["x"] - 15, zebra["y"])
+    st = wait(h, "pinned by a drop", lambda s: s["taskbarPins"] == ["probe-window.desktop", "probe-zebra.desktop"])
+    check(st["taskbarPins"] == ["probe-window.desktop", "probe-zebra.desktop"], "a running application dropped among the pinned is pinned",
+          st["taskbarPins"])
+    st = wait(h, "in place", lambda s: names(s) == ["probe-window.desktop", "probe-zebra.desktop"])
+    check(names(st) == ["probe-window.desktop", "probe-zebra.desktop"], "and its button is there", names(st))
+    check((button(st, "probe-window.desktop") or {}).get("running"), "still running")
+
     # The menu of a pinned button: unpin it
+    zebra = button(st, "probe-zebra.desktop")["at"]
     h.right_click(zebra["x"], zebra["y"])
     st = wait(h, "the menu", lambda s: menu_item(s["appMenu"], "Unpin from taskbar"))
     item = menu_item(st["appMenu"], "Unpin from taskbar")
@@ -122,6 +159,22 @@ def run(h, check):
             h.click(win["x"] + item["at"]["x"], win["y"] + item["at"]["y"])
             st = wait(h, "pinned to Start", lambda s: "probe-quoted.desktop" in s["startPins"])
             check(st["startPins"] == ["probe-turtle.desktop", "probe-quoted.desktop"], "pinned to Start: at the end", st["startPins"])
+
+    # Dragging a pinned tile before another one
+    for _ in "quoted":
+        h.key("KEY_BACKSPACE")
+        time.sleep(0.05)
+    time.sleep(0.5)
+    st = h.cmd("state")
+    tiles = {t["id"]: t["at"] for t in st["startTiles"]}
+    if "probe-quoted.desktop" in tiles and "probe-turtle.desktop" in tiles:
+        q, t = tiles["probe-quoted.desktop"], tiles["probe-turtle.desktop"]
+        h.drag(win["x"] + q["x"], win["y"] + q["y"], win["x"] + t["x"] - 30, win["y"] + t["y"])
+        st = wait(h, "dropped", lambda s: s["startPins"] == ["probe-quoted.desktop", "probe-turtle.desktop"])
+        check(st["startPins"] == ["probe-quoted.desktop", "probe-turtle.desktop"], "a pinned tile dragged before another", st["startPins"])
+        h.cmd("startShot", h.work + "/4-start-dragged.png")
+    else:
+        check(False, "both pinned tiles are shown", list(tiles))
     h.cmd("hide")
     time.sleep(0.5)
 
@@ -139,4 +192,4 @@ def run(h, check):
         b = button(st, "probe-window.desktop")
         check(b is not None and not b["running"], "closed: the pinned button stays, not running", st["taskbar"])
         check(names(st) == ["probe-window.desktop", "probe-turtle.desktop"], "no button moved", names(st))
-    h.cmd("shot", h.work + "/4-closed.png")
+    h.cmd("shot", h.work + "/5-closed.png")

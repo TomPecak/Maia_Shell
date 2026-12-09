@@ -253,6 +253,17 @@ class Harness:
     def right_click(self, x, y):
         self.click(x, y, "BTN_RIGHT")
 
+    def drag(self, x1, y1, x2, y2, steps=12):
+        """Press at (x1, y1), move in steps to (x2, y2), release"""
+        self.ipc("stipc/move_cursor", {"x": x1, "y": y1})
+        time.sleep(0.05)
+        self.ipc("stipc/feed_button", {"combo": "BTN_LEFT", "mode": "press"})
+        for i in range(1, steps + 1):
+            self.ipc("stipc/move_cursor", {"x": x1 + (x2 - x1) * i / steps, "y": y1 + (y2 - y1) * i / steps})
+            time.sleep(0.03)
+        time.sleep(0.1)
+        self.ipc("stipc/feed_button", {"combo": "BTN_LEFT", "mode": "release"})
+
     def key(self, name):
         self.ipc("stipc/feed_key", {"key": name, "state": True})
         self.ipc("stipc/feed_key", {"key": name, "state": False})

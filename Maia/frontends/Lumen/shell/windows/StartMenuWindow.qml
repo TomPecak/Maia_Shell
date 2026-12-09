@@ -124,9 +124,16 @@ FlyoutWindow {
                 }
 
                 Grid {
+                    id: pinnedGrid
+
                     Layout.leftMargin: Theme.spacingXL
                     Layout.rightMargin: Theme.spacingXL
                     columns: 6
+
+                    // A tile dropped elsewhere slides there
+                    move: Transition {
+                        NumberAnimation { properties: "x,y"; duration: Theme.durationNormal; easing.type: Theme.easingEnter }
+                    }
 
                     Repeater {
                         model: Shell.startPins
@@ -142,11 +149,64 @@ FlyoutWindow {
                             iconSource: Theme.iconUrl(model.icon)
                             onClicked: Shell.launchApp(model.id, startMenu)
 
+                            z: tileHandler.active ? 1 : 0
+                            opacity: tileHandler.active ? 0.8 : 1
+                            transform: Translate {
+                                x: tileHandler.active ? tileHandler.activeTranslation.x : 0
+                                y: tileHandler.active ? tileHandler.activeTranslation.y : 0
+                            }
+
                             TapHandler {
                                 acceptedButtons: Qt.RightButton
                                 onTapped: eventPoint => startMenu.openAppMenu(tile.model.id, tile, eventPoint.position.x, eventPoint.position.y)
                             }
+
+                            // Dragged to another place among the pinned
+                            DragHandler {
+                                id: tileHandler
+
+                                target: null
+                                onActiveChanged: {
+                                    if (active) {
+                                        tileDrag.tile = tile
+                                        tileDrag.point = Qt.point(tile.x + tile.width / 2, tile.y + tile.height / 2)
+                                        return
+                                    }
+                                    const landing = tileDrag.target
+                                    tileDrag.tile = null
+                                    if (landing)
+                                        Shell.startPins.pin(tile.model.id, landing.before)
+                                }
+                                onActiveTranslationChanged: {
+                                    if (active)
+                                        tileDrag.point = Qt.point(tile.x + tile.width / 2 + activeTranslation.x,
+                                                                  tile.y + tile.height / 2 + activeTranslation.y)
+                                }
+                            }
                         }
+                    }
+                }
+
+                // Dragging a pinned tile: where it lands is before the tile under the pointer (its
+                // left half) or after it (its right half), in the order of the list
+                QtObject {
+                    id: tileDrag
+
+                    property Item tile: null
+                    property point point: Qt.point(0, 0)
+                    readonly property var target: {
+                        if (!tile)
+                            return null
+                        const tiles = Array.prototype.filter.call(pinnedGrid.children, t => t !== tile && t.objectName.startsWith("pinned:"))
+                        const over = tiles.find(t => point.y >= t.y && point.y < t.y + t.height && point.x < t.x + t.width)
+                                     || tiles.find(t => point.y < t.y + t.height)
+                        if (!over || point.y >= over.y + over.height)
+                            return { before: "", x: tiles.length ? tiles[tiles.length - 1].x + tiles[tiles.length - 1].width : 0,
+                                     y: tiles.length ? tiles[tiles.length - 1].y : 0 }
+                        const after = point.x > over.x + over.width / 2
+                        const index = tiles.indexOf(over) + (after ? 1 : 0)
+                        const next = tiles[index]
+                        return { before: next ? next.model.id : "", x: after ? over.x + over.width : over.x, y: over.y }
                     }
                 }
 
@@ -309,6 +369,21 @@ FlyoutWindow {
                 }
             }
         }
+    }
+
+    // The mark of the place a dragged pinned tile lands in (over the card: in the grid it would
+    // be a cell of it)
+    Rectangle {
+        readonly property point at: tileDrag.target ? pinnedGrid.mapToItem(parent, tileDrag.target.x, tileDrag.target.y)
+                                                   : Qt.point(0, 0)
+        visible: tileDrag.target !== null
+        x: at.x - width / 2
+        y: at.y + Theme.spacingS
+        width: 2
+        height: 68
+        radius: 1
+        color: Theme.accent
+        z: 5
     }
 
     // --- The menu of an application ---

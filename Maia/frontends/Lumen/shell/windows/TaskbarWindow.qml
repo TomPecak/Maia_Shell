@@ -125,11 +125,64 @@ Window {
 
     // --- Center: start, search, open windows ---
 
+    // Dragging a button: the one dragged and its centre now (in centerRow); where it lands
+    // (dropTarget) is shown by a mark, and pinned there at the release
+    QtObject {
+        id: drag
+
+        property Item button: null
+        property real x: 0
+        readonly property var target: button ? taskbar.dropTarget(button, x) : null
+    }
+
+    // Where a dragged button lands: among the pinned (or right after them) it is pinned before the
+    // next pinned button (`before`, "" the end); a button not pinned dropped among the running ones
+    // stays as it is (null). As GNOME's dash and the macOS Dock: dropping pins, only the menu unpins.
+    function dropTarget(dragged, x) {
+        const list = Array.prototype.filter.call(centerRow.children, b => b !== dragged && b.objectName.startsWith("task:"))
+        let pinnedEnd = -1
+        for (const b of list) {
+            if (b.pinnedApp)
+                pinnedEnd = b.x + b.width
+        }
+        if (x > pinnedEnd + centerRow.spacing + dragged.width / 2) {
+            // Beyond the pinned: a pinned button goes to their end, another one stays
+            return dragged.pinnedApp ? { before: "", at: pinnedEnd + centerRow.spacing / 2 } : null
+        }
+        const next = list.findIndex(b => b.x + b.width / 2 > x)
+        let before = ""
+        for (let i = Math.max(0, next); next >= 0 && i < list.length; ++i) {
+            if (list[i].holdsLauncher && list[i].appId !== dragged.appId) {
+                before = list[i].appId
+                break
+            }
+        }
+        const at = next >= 0 ? list[next].x - centerRow.spacing / 2 : pinnedEnd + centerRow.spacing / 2
+        return { before: before, at: at }
+    }
+
+    // The mark of the gap a dragged button lands in
+    Rectangle {
+        visible: drag.target !== null
+        x: centerRow.x + (drag.target ? drag.target.at : 0) - width / 2
+        anchors.verticalCenter: centerRow.verticalCenter
+        width: 2
+        height: 28
+        radius: 1
+        color: Theme.accent
+        z: 2
+    }
+
     Row {
         id: centerRow
 
         anchors.centerIn: parent
         spacing: Theme.spacingXS
+
+        // Buttons that move (a pin, a drop) slide to their new place
+        move: Transition {
+            NumberAnimation { property: "x"; duration: Theme.durationNormal; easing.type: Theme.easingEnter }
+        }
 
         SubtleButton {
             id: startButton
@@ -184,8 +237,15 @@ Window {
                     return url.startsWith("applications:") ? url.substring(13) : ""
                 }
                 readonly property bool launcher: model.IsLauncher === true
+                // This button stands for a pinned application (its launcher, or its first window)
+                readonly property bool holdsLauncher: launcher || model.HasLauncher === true
+                // Its application is pinned (also another window of one)
+                readonly property bool pinnedApp: appId.length > 0 && Shell.taskbarPins.ids.includes(appId)
 
                 objectName: "task:" + (appId.length > 0 ? appId : model.display)
+                z: dragHandler.active ? 1 : 0
+                opacity: dragHandler.active ? 0.8 : 1
+                transform: Translate { x: dragHandler.active ? dragHandler.activeTranslation.x : 0 }
                 iconSource: model.decoration
                 running: !launcher
                 active: model.IsActive === true
@@ -206,6 +266,30 @@ Window {
                 TapHandler {
                     acceptedButtons: Qt.MiddleButton
                     onTapped: Shell.launchApp(taskButton.appId, taskbar)
+                }
+
+                // Dragged along the taskbar: pinned where it is dropped (dropTarget)
+                DragHandler {
+                    id: dragHandler
+
+                    enabled: taskButton.appId.length > 0
+                    target: null
+                    yAxis.enabled: false
+                    onActiveChanged: {
+                        if (active) {
+                            drag.button = taskButton
+                            drag.x = taskButton.x + taskButton.width / 2
+                            return
+                        }
+                        const landing = drag.target
+                        drag.button = null
+                        if (landing)
+                            Shell.taskbarPins.pin(taskButton.appId, landing.before)
+                    }
+                    onActiveTranslationChanged: {
+                        if (active)
+                            drag.x = taskButton.x + taskButton.width / 2 + activeTranslation.x
+                    }
                 }
 
                 TapHandler {
