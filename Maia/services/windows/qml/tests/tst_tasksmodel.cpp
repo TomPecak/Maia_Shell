@@ -529,6 +529,22 @@ private Q_SLOTS:
                                                 QStringLiteral("B"), QStringLiteral("M")}));
     }
 
+    void movesNeverCrossThePinned()
+    {
+        Pins pins;
+        pins.append(QStringLiteral("firefox"));
+        pins.append(QStringLiteral("org.kde.konsole"));
+        model->setLaunchers(&pins);
+        source->upsert(window(QStringLiteral("k"), QStringLiteral("Kate"), QStringLiteral("org.kde.kate")));
+        source->upsert(window(QStringLiteral("v"), QStringLiteral("Vim"), QStringLiteral("org.vim")));
+        QVERIFY(!model->move(2, 0)); // not before the pinned
+        QVERIFY(!model->move(0, 3)); // not after them
+        QVERIFY(!model->move(0, 1)); // their order is the list's
+        QVERIFY(model->move(3, 2)); // among the others
+        QCOMPARE(displays(*model), (QStringList{QStringLiteral("firefox (pinned)"), QStringLiteral("konsole (pinned)"),
+                                                QStringLiteral("Vim"), QStringLiteral("Kate")}));
+    }
+
     void aLauncherStartsItsApplication()
     {
         Pins pins;

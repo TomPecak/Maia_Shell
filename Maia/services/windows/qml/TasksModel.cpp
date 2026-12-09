@@ -1161,6 +1161,11 @@ bool TasksModel::move(int row, int newPos, const QModelIndex &parent)
         return false;
     if (row < 0 || row >= m_rows.size() || newPos < 0 || newPos >= m_rows.size() || row == newPos)
         return false;
+    // As Plasma's: no row crosses the end of the pinned ones (their order is the list's: pin it
+    // there through PinnedApps)
+    const int pinned = pinnedCount();
+    if ((row < pinned) != (newPos < pinned) || (row < pinned && newPos < pinned))
+        return false;
     // beginMoveRows wants the position before the move
     beginMoveRows(QModelIndex(), row, row, QModelIndex(), newPos > row ? newPos + 1 : newPos);
     m_rows.move(row, newPos);

@@ -137,7 +137,7 @@ public:
     Q_INVOKABLE void requestToggleFullScreen(const QModelIndex &index);
     Q_INVOKABLE void requestPublishDelegateGeometry(const QModelIndex &index, const QRect &geometry,
                                                     QObject *delegate = nullptr);
-    // Moves a top-level row (SortManual and SortDisabled)
+    // Moves a top-level row (SortManual and SortDisabled), among the ones not pinned only
     Q_INVOKABLE bool move(int row, int newPos, const QModelIndex &parent = QModelIndex());
 
     // Maia: starts an application by its launcher URL ("applications:org.kde.konsole.desktop")
