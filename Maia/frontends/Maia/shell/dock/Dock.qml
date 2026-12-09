@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Templates as T
+import Maia.Apps
 import Maia.Windows as Windows
 
 import Maia.Backend as Maia
@@ -9,9 +10,13 @@ import MaiaFrontend
 
 // Draggable dock which snaps to the nearest screen edge when it is released.
 //
-// The dock shows the running applications, one button per application (all its windows together),
-// like the macOS Dock. The data comes from the Maia window service (Maia.Windows: TasksModel with
-// the API of the Plasma task manager, the same model as the taskbar of Lumen).
+// The dock shows the pinned applications and the running ones, one button per application (all
+// its windows together), like the macOS Dock. The windows come from the Maia window service
+// (Maia.Windows: TasksModel with the API of the Plasma task manager, the same model as the taskbar
+// of Lumen); the pinned ones from the apps service (`pins`: the global list "dock", which Lumen's
+// taskbar shares). A pinned application keeps its button whether it runs or not, a dot under it
+// while it runs. A right click opens its menu (DockMenu: a new window, Keep in Dock or Remove from
+// Dock, close); dragging a button along the dock pins it where it is dropped.
 //
 // The last button opens the App Library (shell/library/AppLibrary.qml), like the App Library
 // icon at the end of the dock of iPadOS.
@@ -41,6 +46,26 @@ Rectangle {
     property int edge: Qt.TopEdge
     // Whether the App Library is open
     property bool libraryOpen: false
+    // The pinned applications: the global list "dock" of the apps service, which every frontend
+    // that calls its dock or taskbar so shares (Lumen's taskbar). The defaults start it only once.
+    readonly property PinnedApps pins: PinnedApps {
+        scope: PinnedApps.Global
+        panel: "dock"
+        defaults: [
+            "org.maia.files.desktop",
+            ["firefox.desktop", "firefox_firefox.desktop", "org.mozilla.firefox.desktop"],
+            "org.maia.settings.desktop"
+        ]
+    }
+
+    // The menu of an application (also the App Library's): at a point of `item`, away from the edge
+    function openMenu(application, item) {
+        const p = edge === Qt.LeftEdge ? item.mapToItem(null, item.width, item.height / 2)
+                : edge === Qt.RightEdge ? item.mapToItem(null, 0, item.height / 2)
+                : edge === Qt.TopEdge ? item.mapToItem(null, item.width / 2, item.height)
+                : item.mapToItem(null, item.width / 2, 0)
+        dockMenu.popup(application, p.x, p.y, edge)
+    }
     // The App Library button, the library grows out of it
     readonly property T.Control libraryButton: libraryButton
 
@@ -169,18 +194,89 @@ Rectangle {
         Repeater {
             model: tasksModel
 
+            // A click starts a pinned application that does not run, or brings the application
+            // forward (activateApplication); a middle click opens a new window of it; a right click
+            // its menu; dragged along the dock, it is pinned where it is dropped
             delegate: DockButton {
+                id: dockButton
+
+                required property var model
+                required property int index
+                // "firefox.desktop"; "" for an application not known
+                readonly property string appId: {
+                    const url = String(model.LauncherUrlWithoutIcon || "")
+                    return url.startsWith("applications:") ? url.substring(13) : ""
+                }
+                readonly property bool launcher: model.IsLauncher === true
+                // This button stands for a pinned application
+                readonly property bool holdsLauncher: launcher || model.HasLauncher === true
+
+                objectName: "dock:" + (appId.length > 0 ? appId : model.display)
                 Layout.preferredWidth: dock.buttonSize
                 Layout.preferredHeight: dock.buttonSize
                 iconSource: model.decoration
-                running: true
+                running: !launcher
                 active: model.IsActive === true
                 edge: dock.edge
                 Accessible.name: model.AppName || model.display
+                z: buttonDrag.active ? 1 : 0
+                opacity: buttonDrag.active ? 0.8 : 1
+                transform: Translate {
+                    x: buttonDrag.active && !dock.vertical ? buttonDrag.activeTranslation.x : 0
+                    y: buttonDrag.active && dock.vertical ? buttonDrag.activeTranslation.y : 0
+                }
 
                 onClicked: {
                     dock.libraryOpen = false
-                    dock.activateApplication(index)
+                    if (launcher)
+                        dock.launch(appId)
+                    else
+                        dock.activateApplication(index)
+                }
+
+                TapHandler {
+                    acceptedButtons: Qt.MiddleButton
+                    onTapped: dock.launch(dockButton.appId)
+                }
+
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onTapped: {
+                        if (dockButton.appId.length === 0)
+                            return
+                        const app = Apps.app(dockButton.appId)
+                        dock.openMenu({
+                            appId: dockButton.appId,
+                            name: app.name || dockButton.model.AppName || dockButton.model.display,
+                            iconSource: app.icon || "",
+                            windowIds: dockButton.launcher ? [] : dock.windowIdsOf(dockButton.index)
+                        }, dockButton)
+                    }
+                }
+
+                DragHandler {
+                    id: buttonDrag
+
+                    enabled: dockButton.appId.length > 0
+                    target: null
+                    xAxis.enabled: !dock.vertical
+                    yAxis.enabled: dock.vertical
+                    onActiveChanged: {
+                        if (active) {
+                            d.draggedButton = dockButton
+                            d.dragAt = dock.vertical ? dockButton.y + dockButton.height / 2 : dockButton.x + dockButton.width / 2
+                            return
+                        }
+                        const landing = d.dropTarget
+                        d.draggedButton = null
+                        if (landing)
+                            dock.pins.pin(dockButton.appId, landing.before)
+                    }
+                    onActiveTranslationChanged: {
+                        if (active)
+                            d.dragAt = dock.vertical ? dockButton.y + dockButton.height / 2 + activeTranslation.y
+                                                     : dockButton.x + dockButton.width / 2 + activeTranslation.x
+                    }
                 }
             }
         }
@@ -207,16 +303,66 @@ Rectangle {
         }
     }
 
-    // --- Running applications ---
+    // The mark of the gap a dragged button lands in
+    Rectangle {
+        readonly property point at: d.dropTarget ? buttonsLayout.mapToItem(dock, d.dropTarget.at, d.dropTarget.at) : Qt.point(0, 0)
+        visible: d.dropTarget !== null
+        x: dock.vertical ? (dock.width - width) / 2 : at.x - width / 2
+        y: dock.vertical ? at.y - height / 2 : (dock.height - height) / 2
+        width: dock.vertical ? dock.buttonSize : 3
+        height: dock.vertical ? 3 : dock.buttonSize
+        radius: 1.5
+        color: Theme.label
+        z: 2
+    }
 
-    // One row per application; an application with several windows is a group, its windows are
-    // the children of the row
+    // The menu of an application
+    DockMenu {
+        id: dockMenu
+
+        pins: dock.pins
+        onCloseRequested: windowIds => dock.closeWindows(windowIds)
+    }
+
+    // --- Pinned and running applications ---
+
+    // The pinned applications first, then the running ones; one row per application, an
+    // application with several windows is a group, its windows are the children of the row
     Windows.TasksModel {
         id: tasksModel
 
         groupMode: Windows.TasksModel.GroupApplications
         groupInline: false
         sortMode: Windows.TasksModel.SortManual
+        launchers: dock.pins
+    }
+
+    // Through the apps service: the session starts it, with the activation token of the dock's window
+    function launch(appId) {
+        if (!appId)
+            return
+        Apps.launch(appId, [], dock.Window.window, error => {
+            if (error.length > 0)
+                console.warn("[Maia] " + appId + ": " + error)
+        })
+    }
+
+    // The windows of a row: the window itself, or a group's children
+    function windowIdsOf(row) {
+        const application = tasksModel.makeModelIndex(row)
+        return tasksModel.data(application, Windows.AbstractTasksModel.WinIdList) || []
+    }
+
+    // "Close Window" of the menu: the row that has the window (rows may have moved since)
+    function closeWindows(windowIds) {
+        if (!windowIds || windowIds.length === 0)
+            return
+        for (let row = 0; row < tasksModel.count; ++row) {
+            if (windowIdsOf(row).indexOf(windowIds[0]) >= 0) {
+                tasksModel.requestClose(tasksModel.makeModelIndex(row))
+                return
+            }
+        }
     }
 
     // A click on an application:
@@ -268,6 +414,39 @@ Rectangle {
         property point pointer: Qt.point(0, 0)
         // The active window when an overlay opened (a persistent model index)
         property var windowBeforeOverlay: null
+
+        // A button dragged along the dock: which, its centre along the dock (in buttonsLayout), and
+        // where it lands: among the pinned (or right after them) it is pinned before the next
+        // pinned button (`before`, "" the end); one not pinned dropped among the running ones
+        // stays as it is (null). As the macOS Dock: dropping keeps it, only the menu removes it.
+        property Item draggedButton: null
+        property real dragAt: 0
+        readonly property var dropTarget: {
+            const dragged = draggedButton
+            if (!dragged)
+                return null
+            const along = b => dock.vertical ? b.y : b.x
+            const size = b => dock.vertical ? b.height : b.width
+            const list = Array.prototype.filter.call(buttonsLayout.children, b => b !== dragged && typeof b.appId === "string" && b.visible)
+                .sort((a, b) => along(a) - along(b))
+            const pinnedApp = b => b.appId.length > 0 && dock.pins.ids.includes(b.appId)
+            let pinnedEnd = -1
+            for (const b of list) {
+                if (pinnedApp(b))
+                    pinnedEnd = along(b) + size(b)
+            }
+            if (dragAt > pinnedEnd + dock.spacing + size(dragged) / 2)
+                return pinnedApp(dragged) ? { before: "", at: pinnedEnd + dock.spacing / 2 } : null
+            const next = list.findIndex(b => along(b) + size(b) / 2 > dragAt)
+            let before = ""
+            for (let i = Math.max(0, next); next >= 0 && i < list.length; ++i) {
+                if (list[i].holdsLauncher && list[i].appId !== dragged.appId) {
+                    before = list[i].appId
+                    break
+                }
+            }
+            return { before: before, at: next >= 0 ? along(list[next]) - dock.spacing / 2 : pinnedEnd + dock.spacing / 2 }
+        }
 
         function activeWindow() {
             for (let row = 0; row < tasksModel.count; ++row) {

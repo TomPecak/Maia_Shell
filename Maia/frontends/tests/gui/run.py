@@ -7,7 +7,7 @@ input through Wayfire's stipc. They check what the menus show and start (with an
 token) and how long the frames take (over 28 ms: a frame missed at 60 Hz, which shows as about
 33 ms).
 
-    run.py lumen|lumen-pins|maia|ubuntu|xpluna [--build DIR] [--scenario FILE] [--keep]
+    run.py lumen|lumen-pins|maia|maia-pins|ubuntu|xpluna [--build DIR] [--scenario FILE] [--keep]
 
 Needs wayfire with the ipc, ipc-rules, stipc and xdg-activation plugins, and a build with
 appMaiaServer, the QML modules and maia-apps-service. Nothing of a running Maia session is used:
@@ -39,18 +39,20 @@ FRONTENDS = {
     # plugin, foot)
     "lumen-pins": ("Lumen", "lumen_pinned_apps.qml", "scenario_lumen_pins.py"),
     "maia": ("Maia", "maia_app_library.qml", "scenario_maia.py"),
+    # The dock's pinned applications with real windows
+    "maia-pins": ("Maia", "maia_dock_pins.qml", "scenario_maia_pins.py"),
     "ubuntu": ("Ubuntu 24.04", "ubuntu_launcher_dock.qml", "scenario_ubuntu.py"),
     "xpluna": ("XPLuna", "xpluna_start_menu.qml", "scenario_xpluna.py"),
 }
 
 # Frontends tested with windows: the window service on Wayfire (plasma-window-management)
-WITH_WINDOWS = {"lumen-pins"}
+WITH_WINDOWS = {"lumen-pins", "maia-pins"}
 
 # The pinned applications a test starts with (the service's file, as a user left it)
 PINS = {
-    "lumen-pins": {"global": {}, "frontends": {"org.maia.lumen": {
-        "taskbar": ["probe-window.desktop", "probe-zebra.desktop"],
-        "startMenu": ["probe-turtle.desktop"]}}},
+    "lumen-pins": {"global": {"dock": ["probe-window.desktop", "probe-zebra.desktop"]},
+                   "frontends": {"org.maia.lumen": {"startMenu": ["probe-turtle.desktop"]}}},
+    "maia-pins": {"global": {"dock": ["probe-window.desktop", "probe-zebra.desktop"]}, "frontends": {}},
 }
 
 # Fake applications: they write how they were started (name, activation token)

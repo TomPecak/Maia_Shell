@@ -46,6 +46,8 @@ Item {
 
     // The panel asks to be closed (Escape, a click outside, an application was launched)
     signal closeRequested()
+    // A right click on an application: its menu (the dock's: Keep in Dock), at `item`
+    signal menuRequested(var application, Item item)
     // The panel closed without launching anything: the window that had the keyboard before
     // should get it back (the panel took it while it was open)
     signal dismissed()
@@ -242,9 +244,12 @@ Item {
                     cacheBuffer: Math.max(0, height)
 
                     delegate: AppLibraryItem {
+                        id: libraryItem
+
                         required property var model
                         required property int index
 
+                        objectName: "library:" + model.id
                         width: grid.cellWidth
                         height: grid.cellHeight
                         name: model.name
@@ -252,6 +257,12 @@ Item {
                         selected: index === grid.currentIndex
 
                         onClicked: library.launch({ id: model.id, name: model.name })
+
+                        TapHandler {
+                            acceptedButtons: Qt.RightButton
+                            onTapped: library.menuRequested({ appId: libraryItem.model.id, name: libraryItem.model.name,
+                                                              iconSource: libraryItem.model.icon, windowIds: [] }, libraryItem)
+                        }
                     }
 
                     Controls.ScrollBar.vertical: Controls.ScrollBar {

@@ -7,8 +7,9 @@ import QtQuick.Effects
 //
 // It opens with a springy zoom out of transformOrigin (the corner at the click point) and closes
 // with a short shrink and fade. While a submenu covers it, it is pushed back (shrunk and dimmed).
-// All animations are Animators: they run in the render thread, so a busy GUI thread does not
-// make them stutter.
+// The animations are NumberAnimations, not Animators: an Animator drops a frame of every window
+// of the process when it starts (measured: the dock missed one each time a menu closed,
+// tests/gui/run.py maia-pins).
 Item {
     id: panel
 
@@ -28,8 +29,8 @@ Item {
     width: implicitWidth
     height: implicitHeight
 
-    // Shown from opening until the closing animation has finished. Animators write opacity only
-    // when they finish, so the visibility cannot follow the opacity; it cannot follow
+    // Shown from opening until the closing animation has finished. The visibility does not follow
+    // the opacity (it is 0 for a moment while the panel opens again); it cannot follow
     // closeAnimation.running either: when open turns false that binding is evaluated before the
     // animation starts, the panel (and the menu window) would vanish at once and KWin would play
     // its own closing effect of the window instead.
@@ -61,16 +62,18 @@ Item {
         id: openAnimation
 
         // Spring like: a fast start with a small overshoot
-        ScaleAnimator {
+        NumberAnimation {
             target: panel
+            property: "scale"
             from: panel.closedScale
             to: 1
             duration: 420
             easing.type: Easing.OutBack
             easing.overshoot: 1.15
         }
-        OpacityAnimator {
+        NumberAnimation {
             target: panel
+            property: "opacity"
             from: 0
             to: 1
             duration: 160
@@ -84,14 +87,16 @@ Item {
         // Not when it was stopped because the panel opened again
         onFinished: panel.shown = panel.open
 
-        ScaleAnimator {
+        NumberAnimation {
             target: panel
+            property: "scale"
             to: 0.85
             duration: 180
             easing.type: Easing.InCubic
         }
-        OpacityAnimator {
+        NumberAnimation {
             target: panel
+            property: "opacity"
             to: 0
             duration: 180
             easing.type: Easing.InCubic
@@ -110,7 +115,7 @@ Item {
         scale: panel.pushedBack ? 0.96 : 1
 
         Behavior on scale {
-            ScaleAnimator { duration: 260; easing.type: Easing.OutCubic }
+            NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
         }
 
         RectangularShadow {
@@ -154,7 +159,7 @@ Item {
             opacity: panel.pushedBack ? 1 : 0
 
             Behavior on opacity {
-                OpacityAnimator { duration: 260; easing.type: Easing.OutCubic }
+                NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
             }
         }
     }

@@ -71,13 +71,14 @@ QtObject {
     // --- Pinned applications ---
 
     // The applications pinned to the taskbar and to the start menu: two lists of the apps service,
-    // Lumen's own (scope Frontend), kept across sessions and the same in every window of the shell.
-    // Lumen names itself for now (TODO.md, item 9). The defaults start a list only once: after that
-    // the user's choice is kept.
+    // kept across sessions and the same in every window of the shell. The defaults start a list
+    // only once: after that the user's choice is kept.
+    //
+    // The taskbar's is the global list "dock" (scope Global): the one the Maia frontend's dock
+    // shows too, so the pinned applications stay when the frontend changes.
     readonly property PinnedApps taskbarPins: PinnedApps {
-        scope: PinnedApps.Frontend
-        frontend: "org.maia.lumen"
-        panel: "taskbar"
+        scope: PinnedApps.Global
+        panel: "dock"
         defaults: [
             "org.maia.files.desktop",
             ["firefox.desktop", "firefox_firefox.desktop", "org.mozilla.firefox.desktop"],
@@ -85,6 +86,7 @@ QtObject {
         ]
     }
 
+    // The start menu's is Lumen's own (scope Frontend; Lumen names itself for now, TODO.md item 9)
     readonly property PinnedApps startPins: PinnedApps {
         scope: PinnedApps.Frontend
         frontend: "org.maia.lumen"

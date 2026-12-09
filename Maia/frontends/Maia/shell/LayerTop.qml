@@ -375,6 +375,8 @@ Window{
 
         onCloseRequested: dock.libraryOpen = false
         onDismissed: dock.returnFocus()
+        // The dock's menu of the application: keep it in the dock or remove it
+        onMenuRequested: (application, item) => dock.openMenu(application, item)
     }
 
     // While the dock is dragged, the whole window receives input

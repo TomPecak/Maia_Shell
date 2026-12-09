@@ -40,6 +40,7 @@ qt_add_qml_module(MaiaFrontend
         QML_FILES shell/dock/AppLibraryGlyph.qml
         QML_FILES shell/dock/Dock.qml
         QML_FILES shell/dock/DockButton.qml
+        QML_FILES shell/dock/DockMenu.qml
         QML_FILES shell/dock/DockSeparator.qml
         QML_FILES shell/dock/DockState.qml
         QML_FILES shell/jobs/JobBar.qml

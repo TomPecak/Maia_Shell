@@ -8,6 +8,7 @@ build's `appMaiaServer`, real input through Wayfire's `stipc`.
 Maia/frontends/tests/gui/run.py lumen     # Lumen's start menu
 Maia/frontends/tests/gui/run.py lumen-pins  # Lumen's pinned applications, with real windows
 Maia/frontends/tests/gui/run.py maia      # Maia's App Library
+Maia/frontends/tests/gui/run.py maia-pins  # Maia's dock with its pinned applications, with real windows
 Maia/frontends/tests/gui/run.py ubuntu    # Ubuntu 24.04's launcher and dock
 Maia/frontends/tests/gui/run.py xpluna    # XPLuna's start menu
 ```
@@ -30,6 +31,11 @@ What they check:
   unpins from Start, pins to the taskbar and to Start; the service saves each change. With real
   windows: the window service, Maia's Wayfire plugin `plasma-window-management` from the build, foot
   for the window of a fake application;
+- the dock's pinned applications (Maia, `maia-pins`; the global list "dock", which Lumen's taskbar
+  shares): a pinned application started from the dock gets its window on its button, in place;
+  dragging along the dock pins in another place; the menu removes it from the dock and closes its
+  window; the App Library's menu keeps an application in the dock. The dock lies in a layer surface
+  as in the session (a normal window would be in the window list and take the focus at a click);
 - the frames: opening again, switching pages, scrolling, typing, hovering and the animations
   after a start miss no frame (none over 28 ms: at 60 Hz a frame takes 16.7 ms, a missed one about
   33; less is the jitter of the headless compositor). What happens once per process (the
