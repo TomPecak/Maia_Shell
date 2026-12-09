@@ -416,6 +416,10 @@ private Q_SLOTS:
         QCOMPARE(structure.changes(), 0);
         QCOMPARE(data.count(), 1);
         QCOMPARE(data.at(0).at(0).value<QModelIndex>().row(), 1);
+        // Only the roles that differ: the title, the kind; not the application, not its launcher
+        const QList<int> roles = data.at(0).at(2).value<QList<int>>();
+        QVERIFY(roles.contains(Qt::DisplayRole) && roles.contains(Roles::IsLauncher) && roles.contains(Roles::IsWindow));
+        QVERIFY(!roles.contains(Roles::AppId) && !roles.contains(Roles::LauncherUrl) && !roles.contains(Roles::HasLauncher));
         QCOMPARE(displays(*model), (QStringList{QStringLiteral("konsole (pinned)"), QStringLiteral("Mozilla")}));
         QCOMPARE(kinds(), (QStringList{QStringLiteral("launcher"), QStringLiteral("pinned")}));
 
@@ -554,6 +558,27 @@ private Q_SLOTS:
         model->requestActivate(model->makeModelIndex(0)); // nothing to activate
         model->requestClose(model->makeModelIndex(0));
         QCOMPARE(source->commands, QStringList{QStringLiteral("launch applications:firefox.desktop")});
+    }
+
+    void theSameIconIsNotLoadedAgain()
+    {
+        Pins pins;
+        pins.append(QStringLiteral("org.kde.konsole")); // icon "utilities-terminal"
+        model->setLaunchers(&pins);
+        QSignalSpy data(model.get(), &QAbstractItemModel::dataChanged);
+        WindowInfo w = window(QStringLiteral("a"), QStringLiteral("Terminal"), QStringLiteral("org.kde.konsole"));
+        w.iconName = QStringLiteral("utilities-terminal");
+        source->upsert(w);
+        QCOMPARE(data.count(), 1);
+        QVERIFY(!data.at(0).at(2).value<QList<int>>().contains(Qt::DecorationRole));
+        source->remove(QStringLiteral("a"));
+        QCOMPARE(data.count(), 2);
+        QVERIFY(!data.at(1).at(2).value<QList<int>>().contains(Qt::DecorationRole));
+        QVERIFY(data.at(1).at(2).value<QList<int>>().contains(Roles::IsLauncher));
+        // Another icon: it is loaded
+        w.iconName = QStringLiteral("konsole");
+        source->upsert(w);
+        QVERIFY(data.at(2).at(2).value<QList<int>>().contains(Qt::DecorationRole));
     }
 
     void aLaunchersNewNameIsShown()

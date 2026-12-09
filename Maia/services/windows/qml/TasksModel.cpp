@@ -145,7 +145,7 @@ void TasksModel::setSource(WindowSource *source)
         if (accepts(window))
             insertWindow(window);
     });
-    connect(source, &WindowSource::windowRemoved, this, [this](const WindowInfo &window) { removeWindow(window.id); });
+    connect(source, &WindowSource::windowRemoved, this, [this](const WindowInfo &window) { removeWindow(window.id, &window); });
     connect(source, &WindowSource::windowChanged, this, &TasksModel::onWindowChanged);
     connect(source, &WindowSource::iconChanged, this, &TasksModel::onIconChanged);
     connect(source, &WindowSource::connectedChanged, this, &TasksModel::connectedChanged);
@@ -236,9 +236,11 @@ void TasksModel::insertWindow(const WindowInfo &window)
             for (int r = 0; r < m_rows.size(); ++r) {
                 Row &launcher = m_rows[r];
                 if (launcher.windows.isEmpty() && launcher.launcher == window.launcherUrl) {
+                    const QList<int> roles = launcherWindowRoles(launcher, window);
                     launcher.windows = {window.id};
                     launcher.key = key;
-                    notifyRowChanged(r);
+                    const QModelIndex changed = index(r, 0);
+                    Q_EMIT dataChanged(changed, changed, roles);
                     updateSummary();
                     return;
                 }
@@ -272,7 +274,7 @@ void TasksModel::insertWindow(const WindowInfo &window)
     updateSummary();
 }
 
-void TasksModel::removeWindow(const QString &id)
+void TasksModel::removeWindow(const QString &id, const WindowInfo *gone)
 {
     int row, child;
     if (!locate(id, row, child))
@@ -291,9 +293,14 @@ void TasksModel::removeWindow(const QString &id)
             }
         }
         if (other < 0) {
+            const WindowInfo *window = gone ? gone : (m_source ? m_source->window(id) : nullptr);
             target.windows.clear();
             target.key = QStringLiteral("launcher:") + url;
-            notifyRowChanged(row);
+            const QModelIndex changed = index(row, 0);
+            if (window)
+                Q_EMIT dataChanged(changed, changed, launcherWindowRoles(target, *window));
+            else
+                Q_EMIT dataChanged(changed, changed);
             updateSummary();
             return;
         }
@@ -585,6 +592,25 @@ QIcon TasksModel::themeIcon(const QString &name) const
         cached = m_themeIcons.insert(name, icon);
     }
     return *cached;
+}
+
+QList<int> TasksModel::launcherWindowRoles(const Row &launcherRow, const WindowInfo &window) const
+{
+    const Launcher *launcher = launcherFor(launcherRow.launcher);
+    QList<int> roles;
+    const QHash<int, QByteArray> names = roleNames();
+    for (auto it = names.cbegin(); it != names.cend(); ++it) {
+        const int role = it.key();
+        if (role == Qt::DecorationRole) {
+            if (!launcher || launcher->icon != window.iconName || window.iconName.isEmpty())
+                roles << role;
+        } else if (role == HasLauncher) {
+            continue; // true in both
+        } else if (launcherData(launcherRow, role) != windowData(window, role)) {
+            roles << role;
+        }
+    }
+    return roles;
 }
 
 // A pinned application that does not run

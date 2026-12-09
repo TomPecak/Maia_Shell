@@ -178,7 +178,8 @@ private:
     QString groupKey(const WindowInfo &window) const;
 
     void insertWindow(const WindowInfo &window);
-    void removeWindow(const QString &id);
+    // `gone`: the window as it was, when the source has it no more
+    void removeWindow(const QString &id, const WindowInfo *gone = nullptr);
     void onWindowChanged(const WindowInfo &before, const WindowInfo &after);
     void onIconChanged(const QString &id);
     // Moves rows until they are in the order of the sort mode
@@ -205,6 +206,9 @@ private:
     // The rows of the pinned applications (they come first)
     int pinnedCount() const;
     QVariant launcherData(const Row &row, int role) const;
+    // The roles that differ between a launcher's row and its application's window (the icon is the
+    // same when its name is): a view updates only those, its icon is not loaded again
+    QList<int> launcherWindowRoles(const Row &launcherRow, const WindowInfo &window) const;
     QIcon themeIcon(const QString &name) const;
 
     const WindowInfo *windowAt(const QModelIndex &index) const;
