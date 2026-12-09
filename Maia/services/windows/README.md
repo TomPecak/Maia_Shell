@@ -66,9 +66,21 @@ Windows.FullscreenState { id: fullscreen; screen: popupsWindow.screen }   // the
 NotificationPopupsModel { suppressed: fullscreen.active }               // fullscreen.appName: which one
 ```
 
+Pinned applications (launchers) come from the apps service, a list per panel (`PinnedApps` of
+`Maia.Apps`); the task model shows them with the running ones, one button per application:
+
+```qml
+PinnedApps { id: pins; scope: PinnedApps.Frontend; frontend: "org.maia.lumen"; panel: "taskbar" }
+Windows.TasksModel { launchers: pins }   // IsLauncher: pinned, not running; HasLauncher: pinned, running
+```
+
+The pinned come first, in the list's order; a pinned application that starts takes its launcher's
+row in place (only that row's data changes), and gets it back when its last window closes. The
+others follow, in the order they started (or the sort mode's).
+
 QML written for `org.kde.taskmanager` mostly needs only the import changed. Not there (yet):
-launchers / pinned applications (they belong to a future service), startup notifications,
-activities, filtering by screen or virtual desktop, `requestPublishDelegateGeometry`.
+Plasma's `launcherList` and `requestAddLauncher` (pinning goes through `PinnedApps`), startup
+notifications, activities, filtering by screen or virtual desktop, `requestPublishDelegateGeometry`.
 
 ## Running
 

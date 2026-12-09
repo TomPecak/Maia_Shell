@@ -23,7 +23,19 @@
 //   with more windows the row is a group parent (IsGroupParent) and its windows are its children
 //   (rowCount(parent), index(i, 0, parent)), like Plasma with groupInline: false.
 //
-// Differences from Plasma: no launchers (pinned applications belong to a future service), no
+// Pinned applications (launchers): `launchers` is a model of them (PinnedApps of Maia.Apps, or
+// any model with the roles "id", "name", "icon"), in the user's order. They come first; a pinned
+// application that does not run is a row of its own (IsLauncher), one that runs is its window's
+// or its group's row (HasLauncher), in the same place: starting and closing it changes that row's
+// data, the row stays (as Plasma with separateLaunchers: false). With GroupDisabled the other
+// windows of a pinned application follow its first one. The running applications that are not
+// pinned come after the pinned ones.
+//
+//   PinnedApps { id: pins; scope: PinnedApps.Frontend; frontend: "org.maia.lumen"; panel: "taskbar" }
+//   TasksModel { launchers: pins }
+//
+// Differences from Plasma: launchers come from a model (Plasma: launcherList of URLs, and
+// requestAddLauncher), the order of the pinned is the list's (pin through PinnedApps), no
 // startup notifications, no activities, no filtering by screen or desktop yet;
 // requestPublishDelegateGeometry does nothing (the minimize animation target is tied to the
 // surface of the client, it cannot go through a service).
@@ -55,6 +67,8 @@ class TasksModel : public QAbstractItemModel
     Q_PROPERTY(QModelIndex activeTask READ activeTask NOTIFY activeTaskChanged)
     // Maia: whether the window service is connected (the rows stay while it is not)
     Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)
+    // Maia: the pinned applications (roles "id", "name", "icon"), shown with the running ones
+    Q_PROPERTY(QAbstractItemModel *launchers READ launchers WRITE setLaunchers NOTIFY launchersChanged)
 
 public:
     // The values of Plasma; the modes without support here sort like SortManual
@@ -100,6 +114,8 @@ public:
     bool anyTaskDemandsAttention() const;
     QModelIndex activeTask() const;
     bool connected() const;
+    QAbstractItemModel *launchers() const { return m_launcherModel; }
+    void setLaunchers(QAbstractItemModel *launchers);
 
     // --- Plasma API ---
     Q_INVOKABLE QModelIndex makeModelIndex(int row, int childRow = -1) const;
@@ -136,13 +152,24 @@ Q_SIGNALS:
     void anyTaskDemandsAttentionChanged();
     void activeTaskChanged();
     void connectedChanged();
+    void launchersChanged();
 
 private:
     // A top-level row: one window, or the windows of one application (group)
     struct Row {
         quintptr uid; // stable while the row exists: the internal id of its children
         QString key;
-        QStringList windows; // ids, in the order they appeared
+        QStringList windows; // ids, in the order they appeared; none: a pinned application that does not run
+        QString launcher; // the launcher URL when this row stands for a pinned application
+    };
+
+    // A pinned application, from the launchers model
+    struct Launcher {
+        QString url; // "applications:org.kde.konsole.desktop"
+        QString id;
+        QString name;
+        QString icon;
+        bool operator==(const Launcher &) const = default;
     };
 
     void setSource(WindowSource *source);
@@ -166,6 +193,20 @@ private:
     void notifyRowChanged(int row);
     void updateSummary();
 
+    // Launchers
+    QList<Launcher> readLaunchers() const;
+    void syncLaunchers();
+    const Launcher *launcherFor(const QString &url) const;
+    // The application of a row: its first window's launcher URL, or the launcher of a launcher row
+    QString appUrlOf(const Row &row) const;
+    // The rows in the order the launchers give: the pinned first (the launcher on the first row of
+    // each), the rest after them in their order; new launcher rows for pinned applications not running
+    QList<Row> arranged(const QList<Row> &rows);
+    // The rows of the pinned applications (they come first)
+    int pinnedCount() const;
+    QVariant launcherData(const Row &row, int role) const;
+    QIcon themeIcon(const QString &name) const;
+
     const WindowInfo *windowAt(const QModelIndex &index) const;
     QVariant windowData(const WindowInfo &window, int role) const;
     QVariant groupData(const Row &row, int role) const;
@@ -184,6 +225,9 @@ private:
     bool m_anyDemandsAttention = false;
     QString m_activeWindow;
     mutable QHash<QString, QIcon> m_themeIcons;
+    QPointer<QAbstractItemModel> m_launcherModel;
+    QList<QMetaObject::Connection> m_launcherConnections;
+    QList<Launcher> m_launchers;
 };
 
 } // namespace MaiaWindows

@@ -1,5 +1,6 @@
-// TasksModel on a fake window source: rows, groups, filtering, sorting and requests, with
-// QAbstractItemModelTester watching every change signal for consistency.
+// TasksModel on a fake window source: rows, groups, filtering, sorting, requests and the pinned
+// applications (launchers), with QAbstractItemModelTester watching every change signal for
+// consistency.
 
 #include "AbstractTasksModel.h"
 #include "TasksModel.h"
@@ -7,6 +8,7 @@
 #include <QAbstractItemModelTester>
 #include <QDateTime>
 #include <QSignalSpy>
+#include <QStandardItemModel>
 #include <QTest>
 
 using namespace MaiaWindows;
@@ -58,6 +60,39 @@ WindowInfo window(const QString &id, const QString &title, const QString &app = 
     }
     return w;
 }
+
+// The pinned applications as PinnedApps of Maia.Apps gives them: roles "id", "name", "icon"
+class Pins final : public QStandardItemModel
+{
+public:
+    enum { IdRole = Qt::UserRole + 1, NameRole, IconRole };
+
+    Pins()
+    {
+        setItemRoleNames({{IdRole, "id"}, {NameRole, "name"}, {IconRole, "icon"}});
+    }
+
+    static QStandardItem *item(const QString &app)
+    {
+        auto *item = new QStandardItem;
+        item->setData(QString(app + QStringLiteral(".desktop")), IdRole);
+        item->setData(QString(app.section(QLatin1Char('.'), -1) + QStringLiteral(" (pinned)")), NameRole);
+        item->setData(QStringLiteral("utilities-terminal"), IconRole);
+        return item;
+    }
+
+    void append(const QString &app) { appendRow(item(app)); }
+    void insert(int row, const QString &app) { insertRow(row, item(app)); }
+    void removeApp(const QString &app)
+    {
+        for (int row = 0; row < rowCount(); ++row) {
+            if (index(row, 0).data(IdRole).toString() == app + QStringLiteral(".desktop")) {
+                removeRow(row);
+                return;
+            }
+        }
+    }
+};
 
 QStringList displays(const TasksModel &model, const QModelIndex &parent = QModelIndex())
 {
@@ -333,6 +368,190 @@ private:
         return list;
     }
 
+    // Pinned or not, what a taskbar draws for each row
+    QStringList kinds() const
+    {
+        QStringList list;
+        for (int row = 0; row < model->rowCount(); ++row) {
+            const QModelIndex index = model->makeModelIndex(row);
+            list << (index.data(Roles::IsLauncher).toBool() ? QStringLiteral("launcher")
+                     : index.data(Roles::HasLauncher).toBool() ? QStringLiteral("pinned")
+                                                                : QStringLiteral("running"));
+        }
+        return list;
+    }
+
+    // The rows that came, went and moved, in the order the model said so
+    struct Structure {
+        QSignalSpy inserted, removed, moved, reset;
+        explicit Structure(TasksModel *model)
+            : inserted(model, &QAbstractItemModel::rowsInserted)
+            , removed(model, &QAbstractItemModel::rowsRemoved)
+            , moved(model, &QAbstractItemModel::rowsMoved)
+            , reset(model, &QAbstractItemModel::modelReset)
+        {
+        }
+        int changes() const { return int(inserted.count() + removed.count() + moved.count() + reset.count()); }
+    };
+
+private Q_SLOTS:
+    void pinnedComeFirstAndStartInTheirPlace()
+    {
+        Pins pins;
+        pins.append(QStringLiteral("org.kde.konsole"));
+        pins.append(QStringLiteral("firefox"));
+        model->setLaunchers(&pins);
+        QCOMPARE(displays(*model), (QStringList{QStringLiteral("konsole (pinned)"), QStringLiteral("firefox (pinned)")}));
+        QCOMPARE(kinds(), (QStringList{QStringLiteral("launcher"), QStringLiteral("launcher")}));
+        const QModelIndex launcher = model->makeModelIndex(1);
+        QCOMPARE(launcher.data(Roles::LauncherUrl).toUrl(), QUrl(QStringLiteral("applications:firefox.desktop")));
+        QCOMPARE(launcher.data(Roles::AppId).toString(), QStringLiteral("firefox"));
+        QCOMPARE(launcher.data(Roles::IsWindow).toBool(), false);
+        QCOMPARE(launcher.data(Qt::DecorationRole).metaType(), QMetaType::fromType<QIcon>()); // no icon theme offscreen
+
+        // Started: its launcher's row becomes its window's, in place; nothing comes or goes
+        Structure structure(model.get());
+        QSignalSpy data(model.get(), &QAbstractItemModel::dataChanged);
+        source->upsert(window(QStringLiteral("b"), QStringLiteral("Mozilla"), QStringLiteral("firefox")));
+        QCOMPARE(structure.changes(), 0);
+        QCOMPARE(data.count(), 1);
+        QCOMPARE(data.at(0).at(0).value<QModelIndex>().row(), 1);
+        QCOMPARE(displays(*model), (QStringList{QStringLiteral("konsole (pinned)"), QStringLiteral("Mozilla")}));
+        QCOMPARE(kinds(), (QStringList{QStringLiteral("launcher"), QStringLiteral("pinned")}));
+
+        // Not pinned: after the pinned. Another window of a pinned one: after its first
+        source->upsert(window(QStringLiteral("c"), QStringLiteral("Kate"), QStringLiteral("org.kde.kate")));
+        source->upsert(window(QStringLiteral("d"), QStringLiteral("Mozilla 2"), QStringLiteral("firefox")));
+        QCOMPARE(displays(*model), (QStringList{QStringLiteral("konsole (pinned)"), QStringLiteral("Mozilla"),
+                                                QStringLiteral("Mozilla 2"), QStringLiteral("Kate")}));
+        QCOMPARE(kinds(), (QStringList{QStringLiteral("launcher"), QStringLiteral("pinned"), QStringLiteral("running"),
+                                       QStringLiteral("running")}));
+
+        // The first window closes: the next one has the launcher; the last: the launcher is back
+        source->remove(QStringLiteral("b"));
+        QCOMPARE(displays(*model), (QStringList{QStringLiteral("konsole (pinned)"), QStringLiteral("Mozilla 2"), QStringLiteral("Kate")}));
+        QCOMPARE(kinds(), (QStringList{QStringLiteral("launcher"), QStringLiteral("pinned"), QStringLiteral("running")}));
+        const int removedBefore = int(structure.removed.count());
+        source->remove(QStringLiteral("d"));
+        QCOMPARE(structure.removed.count(), removedBefore);
+        QCOMPARE(displays(*model), (QStringList{QStringLiteral("konsole (pinned)"), QStringLiteral("firefox (pinned)"), QStringLiteral("Kate")}));
+        QCOMPARE(kinds(), (QStringList{QStringLiteral("launcher"), QStringLiteral("launcher"), QStringLiteral("running")}));
+        QCOMPARE(structure.reset.count(), 0);
+    }
+
+    void pinningAndUnpinningMoveRowsOnly()
+    {
+        Pins pins;
+        pins.append(QStringLiteral("firefox"));
+        model->setLaunchers(&pins);
+        source->upsert(window(QStringLiteral("a"), QStringLiteral("Terminal"), QStringLiteral("org.kde.konsole")));
+        source->upsert(window(QStringLiteral("k"), QStringLiteral("Kate"), QStringLiteral("org.kde.kate")));
+        QCOMPARE(displays(*model), (QStringList{QStringLiteral("firefox (pinned)"), QStringLiteral("Terminal"), QStringLiteral("Kate")}));
+
+        // A running application pinned first: its row moves there
+        Structure structure(model.get());
+        pins.insert(0, QStringLiteral("org.kde.kate"));
+        QCOMPARE(displays(*model), (QStringList{QStringLiteral("Kate"), QStringLiteral("firefox (pinned)"), QStringLiteral("Terminal")}));
+        QCOMPARE(kinds(), (QStringList{QStringLiteral("pinned"), QStringLiteral("launcher"), QStringLiteral("running")}));
+        QCOMPARE(structure.moved.count(), 1);
+        QCOMPARE(structure.inserted.count() + structure.removed.count(), 0);
+
+        // The order of the pinned is the list's
+        pins.removeApp(QStringLiteral("firefox"));
+        pins.insert(0, QStringLiteral("firefox"));
+        QCOMPARE(displays(*model), (QStringList{QStringLiteral("firefox (pinned)"), QStringLiteral("Kate"), QStringLiteral("Terminal")}));
+
+        // Unpinned while it runs: it stays, after the pinned; not running: its row goes
+        pins.removeApp(QStringLiteral("org.kde.kate"));
+        QCOMPARE(displays(*model), (QStringList{QStringLiteral("firefox (pinned)"), QStringLiteral("Kate"), QStringLiteral("Terminal")}));
+        QCOMPARE(kinds(), (QStringList{QStringLiteral("launcher"), QStringLiteral("running"), QStringLiteral("running")}));
+        pins.removeApp(QStringLiteral("firefox"));
+        QCOMPARE(displays(*model), (QStringList{QStringLiteral("Kate"), QStringLiteral("Terminal")}));
+        QCOMPARE(structure.reset.count(), 0);
+
+        // No launchers any more
+        pins.append(QStringLiteral("org.kde.konsole"));
+        QCOMPARE(displays(*model), (QStringList{QStringLiteral("Terminal"), QStringLiteral("Kate")}));
+        model->setLaunchers(nullptr);
+        QCOMPARE(kinds(), (QStringList{QStringLiteral("running"), QStringLiteral("running")}));
+    }
+
+    void aPinnedApplicationIsOneGroup()
+    {
+        model->setGroupMode(TasksModel::GroupApplications);
+        Pins pins;
+        pins.append(QStringLiteral("org.kde.konsole"));
+        model->setLaunchers(&pins);
+        source->upsert(window(QStringLiteral("k"), QStringLiteral("Kate"), QStringLiteral("org.kde.kate")));
+        Structure structure(model.get());
+        source->upsert(window(QStringLiteral("a"), QStringLiteral("Terminal"), QStringLiteral("org.kde.konsole")));
+        source->upsert(window(QStringLiteral("b"), QStringLiteral("Terminal 2"), QStringLiteral("org.kde.konsole")));
+        QCOMPARE(model->count(), 2);
+        QCOMPARE(model->rowCount(model->makeModelIndex(0)), 2); // the group's children
+        QCOMPARE(kinds(), (QStringList{QStringLiteral("pinned"), QStringLiteral("running")}));
+        QCOMPARE(model->makeModelIndex(0, 0).data(Roles::HasLauncher).toBool(), false); // a child
+        source->remove(QStringLiteral("a"));
+        source->remove(QStringLiteral("b"));
+        QCOMPARE(kinds(), (QStringList{QStringLiteral("launcher"), QStringLiteral("running")}));
+        // The top-level rows never came or went: only the group's children
+        for (const auto &arguments : std::as_const(structure.inserted))
+            QVERIFY(arguments.at(0).value<QModelIndex>().isValid());
+        for (const auto &arguments : std::as_const(structure.removed))
+            QVERIFY(arguments.at(0).value<QModelIndex>().isValid());
+    }
+
+    void aWindowIdentifiedLaterFindsItsLauncher()
+    {
+        Pins pins;
+        pins.append(QStringLiteral("firefox"));
+        model->setLaunchers(&pins);
+        source->upsert(window(QStringLiteral("b"), QStringLiteral("Loading...")));
+        QCOMPARE(kinds(), (QStringList{QStringLiteral("launcher"), QStringLiteral("running")}));
+        source->upsert(window(QStringLiteral("b"), QStringLiteral("Mozilla"), QStringLiteral("firefox")));
+        QCOMPARE(displays(*model), (QStringList{QStringLiteral("Mozilla")}));
+        QCOMPARE(kinds(), (QStringList{QStringLiteral("pinned")}));
+    }
+
+    void othersAreSortedAfterThePinned()
+    {
+        model->setSortMode(TasksModel::SortAlphabetical);
+        Pins pins;
+        pins.append(QStringLiteral("zz.zebra"));
+        pins.append(QStringLiteral("aa.apple"));
+        model->setLaunchers(&pins);
+        source->upsert(window(QStringLiteral("m"), QStringLiteral("M"), QStringLiteral("org.mango")));
+        source->upsert(window(QStringLiteral("b"), QStringLiteral("B"), QStringLiteral("org.banana")));
+        QCOMPARE(displays(*model), (QStringList{QStringLiteral("zebra (pinned)"), QStringLiteral("apple (pinned)"),
+                                                QStringLiteral("B"), QStringLiteral("M")}));
+        model->setSortMode(TasksModel::SortManual);
+        model->setSortMode(TasksModel::SortAlphabetical);
+        QCOMPARE(displays(*model), (QStringList{QStringLiteral("zebra (pinned)"), QStringLiteral("apple (pinned)"),
+                                                QStringLiteral("B"), QStringLiteral("M")}));
+    }
+
+    void aLauncherStartsItsApplication()
+    {
+        Pins pins;
+        pins.append(QStringLiteral("firefox"));
+        model->setLaunchers(&pins);
+        model->requestNewInstance(model->makeModelIndex(0));
+        model->requestActivate(model->makeModelIndex(0)); // nothing to activate
+        model->requestClose(model->makeModelIndex(0));
+        QCOMPARE(source->commands, QStringList{QStringLiteral("launch applications:firefox.desktop")});
+    }
+
+    void aLaunchersNewNameIsShown()
+    {
+        Pins pins;
+        pins.append(QStringLiteral("firefox"));
+        model->setLaunchers(&pins);
+        QSignalSpy data(model.get(), &QAbstractItemModel::dataChanged);
+        pins.QStandardItemModel::item(0)->setData(QStringLiteral("Firefox Web Browser"), Pins::NameRole);
+        QCOMPARE(data.count(), 1);
+        QCOMPARE(displays(*model), QStringList{QStringLiteral("Firefox Web Browser")});
+    }
+
+private:
     std::unique_ptr<FakeSource> source;
     std::unique_ptr<TasksModel> model;
     std::unique_ptr<QAbstractItemModelTester> tester;
