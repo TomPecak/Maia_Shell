@@ -60,8 +60,8 @@ interface PinsListener {
 # chooses ("taskbar", "dock", "startMenu"); shells that use the same name in the same scope share
 # the list on purpose.
 enum PinScope {
-  global @0;      # every frontend: "global/<panel>"
-  frontend @1;    # one frontend: "<frontend>/<panel>"
+  global @0;      # a panel of every frontend
+  frontend @1;    # a panel of one frontend (its own, whatever the panel's name)
 }
 
 struct PinList {

@@ -173,8 +173,8 @@ QStringList removedPin(const QStringList &list, const QString &app)
 QString PinListName::key() const
 {
     if (scope == Scope::Global)
-        return QStringLiteral("global/") + panel;
-    return frontend + QLatin1Char('/') + panel;
+        return QStringLiteral("global:") + panel;
+    return QStringLiteral("frontend:") + frontend + QLatin1Char('/') + panel;
 }
 
 AppsConnection::AppsConnection(const QString &socketPath, QObject *parent)

@@ -65,7 +65,8 @@ struct PinListName {
     QString frontend; // scope Frontend: "org.maia.lumen" (for now each frontend names itself: TODO.md 9)
     QString panel; // "taskbar", "dock", "startMenu"
 
-    // "global/<panel>" or "<frontend>/<panel>", as the service names the list
+    // This process's name of the list, one for each list: "global:<panel>",
+    // "frontend:<frontend>/<panel>" (a frontend called "global" too)
     QString key() const;
 };
 

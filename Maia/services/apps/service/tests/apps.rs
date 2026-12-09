@@ -603,7 +603,7 @@ fn pinned_lists() {
         let defaults: &[&[&str]] = &[&["missing.desktop", "editor.desktop"], &["viewer.desktop"], &["browser.desktop"]];
         let (_taskbar, taskbar) = watch_pins(&apps, PinScope::Frontend, "org.maia.lumen", "taskbar", defaults).await.unwrap();
         taskbar.now(&["editor.desktop", "viewer.desktop", "browser.desktop"]).await;
-        assert_eq!(saved(&sandbox.root)["pins"]["org.maia.lumen/taskbar"], serde_json::json!(["editor.desktop", "viewer.desktop", "browser.desktop"]));
+        assert_eq!(saved(&sandbox.root)["pins"]["frontends"]["org.maia.lumen"]["taskbar"], serde_json::json!(["editor.desktop", "viewer.desktop", "browser.desktop"]));
 
         // Another shell's defaults do not replace a saved list
         let (_other, other) = watch_pins(&apps, PinScope::Frontend, "org.maia.lumen", "taskbar", &[&["browser.desktop"]]).await.unwrap();
@@ -612,7 +612,7 @@ fn pinned_lists() {
         // Another list: its own, empty without defaults, nothing saved for it
         let (_dock, dock) = watch_pins(&apps, PinScope::Global, "", "dock", &[]).await.unwrap();
         dock.now(&[]).await;
-        assert!(saved(&sandbox.root)["pins"].get("global/dock").is_none());
+        assert!(saved(&sandbox.root)["pins"]["global"].get("dock").is_none());
         // The same panel name in another frontend is another list
         let (_maia, maia) = watch_pins(&apps, PinScope::Frontend, "org.maia.maia", "taskbar", &[]).await.unwrap();
         maia.now(&[]).await;
@@ -630,7 +630,11 @@ fn pinned_lists() {
         // Only installed applications, valid names
         assert!(!pin(&apps, "org.maia.lumen", "taskbar", "missing.desktop", "").await);
         assert!(!pin(&apps, "org.maia.lumen", "a/b", "editor.desktop", "").await);
-        assert!(!pin(&apps, "global", "taskbar", "editor.desktop", "").await);
+        // A frontend may be called "global": its list is its own, not the shared one
+        let heard_by_dock = dock.lists();
+        assert!(pin(&apps, "global", "dock", "editor.desktop", "").await);
+        assert_eq!(saved(&sandbox.root)["pins"]["frontends"]["global"]["dock"], serde_json::json!(["editor.desktop"]));
+        assert_eq!(dock.lists(), heard_by_dock);
         assert!(watch_pins(&apps, PinScope::Frontend, "", "taskbar", &[]).await.is_err());
 
         // Two lists changed at once: both saved (they share the file)
@@ -642,9 +646,9 @@ fn pinned_lists() {
         dock.now(&["viewer.desktop"]).await;
         maia.now(&["editor.desktop"]).await;
         let lists = &saved(&sandbox.root)["pins"];
-        assert_eq!(lists["global/dock"], serde_json::json!(["viewer.desktop"]));
-        assert_eq!(lists["org.maia.maia/taskbar"], serde_json::json!(["editor.desktop"]));
-        assert_eq!(lists["org.maia.lumen/taskbar"], serde_json::json!(["browser.desktop", "editor.desktop"]));
+        assert_eq!(lists["global"]["dock"], serde_json::json!(["viewer.desktop"]));
+        assert_eq!(lists["frontends"]["org.maia.maia"]["taskbar"], serde_json::json!(["editor.desktop"]));
+        assert_eq!(lists["frontends"]["org.maia.lumen"]["taskbar"], serde_json::json!(["browser.desktop", "editor.desktop"]));
 
         // One file for the service: a favourite and a pin changed at once, neither lost
         let mut favorite = apps.add_favorite_request();
@@ -658,7 +662,7 @@ fn pinned_lists() {
         dock.now(&["viewer.desktop", "editor.desktop"]).await;
         let all = saved(&sandbox.root);
         assert_eq!(all["favorites"], serde_json::json!(["viewer.desktop"]));
-        assert_eq!(all["pins"]["global/dock"], serde_json::json!(["viewer.desktop", "editor.desktop"]));
+        assert_eq!(all["pins"]["global"]["dock"], serde_json::json!(["viewer.desktop", "editor.desktop"]));
         let dir = file(&sandbox.root).parent().unwrap().to_path_buf();
         let names: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["maia-apps-service.json"], "the service's settings in its own file only");

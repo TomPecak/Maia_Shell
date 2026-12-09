@@ -28,9 +28,10 @@ def menu_item(items, text):
     return next((i for i in items if i["text"] == text), None)
 
 
-def saved(h, key):
+def saved(h, panel):
+    """A list of Lumen's (scope Frontend) in the apps service's file"""
     with open(os.path.join(h.work, "maia-config", "maia-apps-service.json")) as f:
-        return json.load(f)["pins"].get(key)
+        return json.load(f)["pins"]["frontends"].get("org.maia.lumen", {}).get(panel)
 
 
 def run(h, check):
@@ -81,7 +82,7 @@ def run(h, check):
     check(st["taskbarPins"] == ["probe-zebra.desktop", "probe-window.desktop"], "dragged before another: pinned there", st["taskbarPins"])
     st = wait(h, "in place", lambda s: names(s) == ["probe-zebra.desktop", "probe-window.desktop"])
     check(names(st) == ["probe-zebra.desktop", "probe-window.desktop"], "the buttons in the new order", names(st))
-    check(saved(h, "org.maia.lumen/taskbar") == ["probe-zebra.desktop", "probe-window.desktop"], "the new order saved")
+    check(saved(h, "taskbar") == ["probe-zebra.desktop", "probe-window.desktop"], "the new order saved")
 
     # Unpinned while it runs: its button stays, after the pinned
     time.sleep(0.5)
@@ -125,8 +126,8 @@ def run(h, check):
         check.smooth(h.cmd("stop"), "the taskbar while a button goes")
         check(names(st) == ["probe-window.desktop"], "unpinned: its button goes", names(st))
         check(st["appMenu"] == [], "the menu closes")
-        check(saved(h, "org.maia.lumen/taskbar") == ["probe-window.desktop"], "the service saved it",
-              saved(h, "org.maia.lumen/taskbar"))
+        check(saved(h, "taskbar") == ["probe-window.desktop"], "the service saved it",
+              saved(h, "taskbar"))
 
     # The start menu: its pinned tile's menu pins it to the taskbar
     h.cmd("show")

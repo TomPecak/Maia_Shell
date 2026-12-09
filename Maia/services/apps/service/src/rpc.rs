@@ -83,7 +83,7 @@ pub struct Hub {
     settings_changes: tokio::sync::Mutex<()>,
     favorites_listeners: RefCell<Vec<(u64, favorites_listener::Client)>>,
     // (id, the list's key, listener)
-    pins_listeners: RefCell<Vec<(u64, String, pins_listener::Client)>>,
+    pins_listeners: RefCell<Vec<(u64, pins::ListName, pins_listener::Client)>>,
     next_listener: Cell<u64>,
 }
 
@@ -260,7 +260,7 @@ impl Hub {
         Ok(())
     }
 
-    fn pins_request(&self, key: &str, listener: &pins_listener::Client) -> capnp::capability::Request<pins_listener::pins_params::Owned, pins_listener::pins_results::Owned> {
+    fn pins_request(&self, key: &pins::ListName, listener: &pins_listener::Client) -> capnp::capability::Request<pins_listener::pins_params::Owned, pins_listener::pins_results::Owned> {
         let settings = self.settings.borrow();
         let list = settings.pins.get(key).map(Vec::as_slice).unwrap_or_default();
         let mut request = listener.pins_request();
@@ -268,7 +268,7 @@ impl Hub {
         request
     }
 
-    fn add_pins_listener(hub: &Rc<Hub>, key: String, listener: pins_listener::Client) -> u64 {
+    fn add_pins_listener(hub: &Rc<Hub>, key: pins::ListName, listener: pins_listener::Client) -> u64 {
         let id = hub.next_id();
         let request = hub.pins_request(&key, &listener);
         hub.pins_listeners.borrow_mut().push((id, key, listener));
@@ -279,7 +279,7 @@ impl Hub {
     }
 
     /// The listeners of one list hear it again
-    fn tell_pins(hub: &Rc<Hub>, key: &str) {
+    fn tell_pins(hub: &Rc<Hub>, key: &pins::ListName) {
         let listeners: Vec<(u64, pins_listener::Client)> =
             hub.pins_listeners.borrow().iter().filter(|(_, k, _)| k == key).map(|(i, _, l)| (*i, l.clone())).collect();
         for (id, listener) in listeners {
@@ -297,7 +297,7 @@ impl Hub {
 
     /// A list changed: `change` gets the saved list (None: never saved) and gives the new one (None:
     /// no change). Saved with the other settings, then told to the list's listeners.
-    async fn change_pins(hub: &Rc<Hub>, key: &str, change: impl FnOnce(Option<&Vec<String>>) -> Option<Vec<String>>) -> Result<(), String> {
+    async fn change_pins(hub: &Rc<Hub>, key: &pins::ListName, change: impl FnOnce(Option<&Vec<String>>) -> Option<Vec<String>>) -> Result<(), String> {
         let changed = Hub::change_settings(hub, |settings| {
             let current = settings.pins.get(key);
             let list = change(current)?;
@@ -305,7 +305,7 @@ impl Hub {
                 return None;
             }
             let mut next = settings.clone();
-            next.pins.insert(key.to_string(), list);
+            next.pins.insert(key.clone(), list);
             Some(next)
         })
         .await?;
@@ -592,7 +592,7 @@ impl app_service::Server for Service {
             })
             .await;
             if let Err(error) = seeded {
-                eprintln!("maia-apps-service: pinned applications of {key} not saved: {error}");
+                eprintln!("maia-apps-service: pinned applications ({key}) not saved: {error}");
             }
         }
         let id = Hub::add_pins_listener(&self.hub, key, params.get_listener()?);
@@ -643,8 +643,8 @@ impl app_service::Server for Service {
     }
 }
 
-/// The key of a list in a request ("global/dock", "org.maia.lumen/taskbar")
-fn pin_key(list: pin_list::Reader) -> capnp::Result<Result<String, String>> {
+/// The name of a list in a request
+fn pin_key(list: pin_list::Reader) -> capnp::Result<Result<pins::ListName, String>> {
     let scope = match list.get_scope()? {
         crate::apps_capnp::PinScope::Global => pins::Scope::Global,
         crate::apps_capnp::PinScope::Frontend => pins::Scope::Frontend,

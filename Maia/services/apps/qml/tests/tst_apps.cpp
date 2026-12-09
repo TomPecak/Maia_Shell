@@ -395,7 +395,7 @@ void TestApps::pinnedApps()
         QFile file(saved);
         if (!file.open(QIODevice::ReadOnly))
             return QStringList();
-        const QJsonArray list = QJsonDocument::fromJson(file.readAll()).object().value("pins").toObject().value("org.maia.test/taskbar").toArray();
+        const QJsonArray list = QJsonDocument::fromJson(file.readAll()).object().value("pins").toObject().value("frontends").toObject().value("org.maia.test").toObject().value("taskbar").toArray();
         QStringList out;
         for (const QJsonValue &id : list)
             out.append(id.toString());

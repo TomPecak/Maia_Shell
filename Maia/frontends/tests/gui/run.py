@@ -48,8 +48,9 @@ WITH_WINDOWS = {"lumen-pins"}
 
 # The pinned applications a test starts with (the service's file, as a user left it)
 PINS = {
-    "lumen-pins": {"org.maia.lumen/taskbar": ["probe-window.desktop", "probe-zebra.desktop"],
-                   "org.maia.lumen/startMenu": ["probe-turtle.desktop"]},
+    "lumen-pins": {"global": {}, "frontends": {"org.maia.lumen": {
+        "taskbar": ["probe-window.desktop", "probe-zebra.desktop"],
+        "startMenu": ["probe-turtle.desktop"]}}},
 }
 
 # Fake applications: they write how they were started (name, activation token)
