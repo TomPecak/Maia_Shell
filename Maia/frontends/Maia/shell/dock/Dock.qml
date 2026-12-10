@@ -13,8 +13,7 @@ import MaiaFrontend
 // The dock shows the pinned applications and the running ones, one button per application (all
 // its windows together), like the macOS Dock. The windows come from the Maia window service
 // (Maia.Windows: TasksModel with the API of the Plasma task manager, the same model as the taskbar
-// of Lumen); the pinned ones from the apps service (`pins`: the global list "dock", which Lumen's
-// taskbar shares). A pinned application keeps its button whether it runs or not, a dot under it
+// of Lumen); the pinned ones from the apps service (`pins`: Maia's own list "dock"). A pinned application keeps its button whether it runs or not, a dot under it
 // while it runs. A right click opens its menu (DockMenu: a new window, Keep in Dock or Remove from
 // Dock, close); dragging a button along the dock pins it where it is dropped.
 //
@@ -46,10 +45,11 @@ Rectangle {
     property int edge: Qt.TopEdge
     // Whether the App Library is open
     property bool libraryOpen: false
-    // The pinned applications: the global list "dock" of the apps service, which every frontend
-    // that calls its dock or taskbar so shares (Lumen's taskbar). The defaults start it only once.
+    // The pinned applications: Maia's own list of the apps service (scope Frontend; Maia names
+    // itself for now, TODO.md item 9). The defaults start it only once.
     readonly property PinnedApps pins: PinnedApps {
-        scope: PinnedApps.Global
+        scope: PinnedApps.Frontend
+        frontend: "org.maia.maia"
         panel: "dock"
         defaults: [
             "org.maia.files.desktop",

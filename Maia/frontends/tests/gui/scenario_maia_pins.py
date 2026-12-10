@@ -1,4 +1,4 @@
-"""Maia's dock with the pinned applications (run.py maia-pins): the global list "dock", starting a
+"""Maia's dock with the pinned applications (run.py maia-pins): Maia's list "dock", starting a
 pinned application (its window takes its button), the menu (Remove from Dock, Close Window), the App
 Library's menu (Keep in Dock), dragging along the dock, the frames meanwhile"""
 import json
@@ -30,7 +30,7 @@ def item(items, text):
 
 def saved(h):
     with open(os.path.join(h.work, "maia-config", "maia-apps-service.json")) as f:
-        return json.load(f)["pins"]["global"].get("dock")
+        return json.load(f)["pins"]["frontends"].get("org.maia.maia", {}).get("dock")
 
 
 def settle(h):
@@ -44,7 +44,7 @@ def run(h, check):
     st = wait(h, lambda s: names(s)[:2] == ["probe-window.desktop", "probe-zebra.desktop"])
     # The dock grows to its buttons (an animation): where they are once it rests
     st = settle(h)
-    check(names(st) == ["probe-window.desktop", "probe-zebra.desktop"], "the dock shows the global pinned list", names(st))
+    check(names(st) == ["probe-window.desktop", "probe-zebra.desktop"], "the dock shows its pinned list", names(st))
     check(all(not b["running"] for b in st["dock"] if b["name"].startswith("probe-")), "pinned, not running: no dot")
     h.cmd("shot", h.work + "/1-pinned.png")
 
@@ -73,7 +73,7 @@ def run(h, check):
     st = wait(h, lambda s: s["pins"] == ["probe-zebra.desktop", "probe-window.desktop"])
     check.smooth(h.cmd("stop"), "the dock while a button is dragged")
     check(st["pins"] == ["probe-zebra.desktop", "probe-window.desktop"], "dragged before another: pinned there", st["pins"])
-    check(saved(h) == ["probe-zebra.desktop", "probe-window.desktop"], "saved in the global list")
+    check(saved(h) == ["probe-zebra.desktop", "probe-window.desktop"], "saved in Maia's list")
 
     # Remove from Dock
     st = settle(h)

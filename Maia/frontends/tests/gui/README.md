@@ -31,8 +31,8 @@ What they check:
   unpins from Start, pins to the taskbar and to Start; the service saves each change. With real
   windows: the window service, Maia's Wayfire plugin `plasma-window-management` from the build, foot
   for the window of a fake application;
-- the dock's pinned applications (Maia, `maia-pins`; the global list "dock", which Lumen's taskbar
-  shares): a pinned application started from the dock gets its window on its button, in place;
+- the dock's pinned applications (Maia, `maia-pins`; Maia's own list "dock", apart from Lumen's
+  taskbar): a pinned application started from the dock gets its window on its button, in place;
   dragging along the dock pins in another place; the menu removes it from the dock and closes its
   window; the App Library's menu keeps an application in the dock. The dock lies in a layer surface
   as in the session (a normal window would be in the window list and take the focus at a click);
