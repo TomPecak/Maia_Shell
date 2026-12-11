@@ -103,12 +103,14 @@ contracts (see "Principles" below).
       `maia-apps-service.json`), `FavoritesModel` of `Maia.Apps`; Ubuntu
       24.04's dock and XPLuna's start menu show them. What a shell pins to its own taskbar or dock
       is the shell's layout: the pinned apps below.
-- [ ] **Pinned apps on taskbars, docks and start menus** (branch `maia/pinned-apps`): named lists in
+- [x] **Pinned apps on taskbars, docks and start menus** (2026-12-10, branches `maia/pinned-apps`,
+      `maia/maia-dock-pins`): named lists in
       `maia-apps-service` (`watchPins`, `pin`, `unpin`; a panel of every frontend or of one, in
       `maia-apps-service.json` with the favourites),
       `PinnedApps` of `Maia.Apps`, and `TasksModel` of `Maia.Windows` showing the pinned
-      applications with the running ones (one button per application, running or not). Lumen first,
-      then the Maia, Ubuntu 24.04 and XPLuna frontends. For now each frontend names itself; that goes
+      applications with the running ones (one button per application, running or not). Lumen's
+      taskbar and start menu, Maia's dock, each a list of its frontend's own. The Ubuntu 24.04 and
+      XPLuna frontends later, with their own work. For now each frontend names itself; that goes
       with a rebuilt frontend switch (TODO 9).
 - [ ] **Mock-ups in Lumen's quick settings:** airplane mode (NetworkManager and rfkill), night light
       (KWin's night light, or the compositor's).
