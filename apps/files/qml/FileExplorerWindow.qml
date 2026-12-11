@@ -83,7 +83,8 @@ Window {
     // ========================================================================
 
     function newTab(path) {
-        const tab = tabComponent.createObject(explorer, { path: path || Explorer.startPage })
+        // A new tab starts with the view the user chose last (remembered between runs)
+        const tab = tabComponent.createObject(explorer, { path: path || Explorer.startPage, viewMode: ExplorerSettings.view })
         lastAddedTab = tab
         tabs = tabs.concat([tab])
         currentIndex = tabs.length - 1
@@ -394,8 +395,11 @@ Window {
         }
     }
 
+    // The user's choice: this tab's view, and the one new tabs start with, now and in the next runs.
+    // A view from the command line is for its window only (Component.onCompleted).
     function setView(mode) {
         currentTab.viewMode = mode
+        ExplorerSettings.view = mode
     }
 
     // ========================================================================

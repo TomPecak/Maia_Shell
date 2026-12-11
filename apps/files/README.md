@@ -20,6 +20,9 @@ start's activation token.
 
 The face's own state stays in QML (`ExplorerTab.qml`): the location and its history, tabs, the
 view, the sorting. The rows and their selection are the C++ model's.
+What it remembers between runs is the program's own, not the services' (`src/ExplorerSettings`,
+`~/.config/maia/<version>/maia-files-app.json`): the view a new tab starts with, the last one the
+user chose (`--view` is for its window only).
 
 ## The look
 

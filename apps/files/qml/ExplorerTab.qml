@@ -17,7 +17,7 @@ QtObject {
     property var backStack: []
     property var forwardStack: []
 
-    // "details", "large" or "medium"
+    // "details", "large" or "medium" (a new tab: ExplorerSettings.view, FileExplorerWindow.newTab)
     property string viewMode: "details"
     // "name", "modified", "type" or "size" ("deleted" in the Recycle Bin)
     property string sortRole: "name"

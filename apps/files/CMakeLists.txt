@@ -49,6 +49,7 @@ qt_add_qml_module(maia-files-app
         qml/TextMenuArea.qml
     SOURCES
         src/Explorer.h src/Explorer.cpp
+        src/ExplorerSettings.h src/ExplorerSettings.cpp
         src/SingleInstance.h src/SingleInstance.cpp
         src/IconProvider.h
 )
@@ -79,4 +80,12 @@ if(BUILD_TESTING)
             COMMAND "${MAIA_QMLTESTRUNNER}" -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/components")
         set_tests_properties(maia-files-app-components PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
+
+    # What the program remembers between its runs (src/ExplorerSettings), on a file of the test's own
+    find_package(Qt6 ${REQUIRED_QT_VERSION} REQUIRED COMPONENTS Test)
+    add_executable(tst_explorer_settings tests/tst_explorer_settings.cpp src/ExplorerSettings.h src/ExplorerSettings.cpp)
+    target_include_directories(tst_explorer_settings PRIVATE src)
+    target_link_libraries(tst_explorer_settings PRIVATE Qt6::Core Qt6::Qml Qt6::Test Maia::Paths)
+    add_test(NAME maia-files-app-settings COMMAND tst_explorer_settings)
+    set_tests_properties(maia-files-app-settings PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
