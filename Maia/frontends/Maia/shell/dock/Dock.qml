@@ -219,11 +219,63 @@ Rectangle {
                 active: model.IsActive === true
                 edge: dock.edge
                 Accessible.name: model.AppName || model.display
-                z: buttonDrag.active ? 1 : 0
+                // Where the layout puts it along the dock, and where it was put before (the slide
+                // starts there)
+                readonly property real laidAt: dock.vertical ? y : x
+                property real laidBefore: laidAt
+                property bool laidVertical: dock.vertical
+                // Set when the row is about to move (d.armSlides): the next change of laidAt
+                // slides it there
+                property bool slideArmed: false
+                // The way still to go to its place (along the dock), shown as a translation:
+                // what is left of the drag at the release, the jump of a new place
+                property real slideOffset: 0
+                // The dropped button stays above the others until it lands
+                property bool landing: false
+                // The drag's translation along the dock, kept for the release
+                property real dragOffset: 0
+
+                z: buttonDrag.active || landing ? 1 : 0
                 opacity: buttonDrag.active ? 0.8 : 1
+                Behavior on opacity { NumberAnimation { duration: d.slideDuration; easing.type: Easing.OutCubic } }
                 transform: Translate {
-                    x: buttonDrag.active && !dock.vertical ? buttonDrag.activeTranslation.x : 0
-                    y: buttonDrag.active && dock.vertical ? buttonDrag.activeTranslation.y : 0
+                    x: dock.vertical ? 0 : (buttonDrag.active ? buttonDrag.activeTranslation.x : 0) + dockButton.slideOffset
+                    y: dock.vertical ? (buttonDrag.active ? buttonDrag.activeTranslation.y : 0) + dockButton.slideOffset : 0
+                }
+
+                // Slides by `offset` from where it is seen to its place
+                function slideBy(offset) {
+                    slideOffset += offset
+                    slide.restart()
+                }
+
+                onLaidAtChanged: {
+                    const offset = laidBefore - laidAt
+                    laidBefore = laidAt
+                    // The dock turned to another edge: a new layout, nothing slides
+                    if (laidVertical !== dock.vertical) {
+                        laidVertical = dock.vertical
+                        slideArmed = false
+                        slide.stop()
+                        slideOffset = 0
+                        return
+                    }
+                    if (slideArmed && offset !== 0)
+                        slideBy(offset)
+                }
+
+                NumberAnimation {
+                    id: slide
+
+                    target: dockButton
+                    property: "slideOffset"
+                    to: 0
+                    duration: d.slideDuration
+                    easing.type: Easing.OutCubic
+                    onFinished: {
+                        dockButton.slideArmed = false
+                        dockButton.landing = false
+                    }
                 }
 
                 onClicked: {
@@ -263,19 +315,28 @@ Rectangle {
                     yAxis.enabled: dock.vertical
                     onActiveChanged: {
                         if (active) {
+                            slide.stop()
+                            dockButton.slideOffset = 0
+                            dockButton.dragOffset = 0
                             d.draggedButton = dockButton
                             d.dragAt = dock.vertical ? dockButton.y + dockButton.height / 2 : dockButton.x + dockButton.width / 2
                             return
                         }
                         const landing = d.dropTarget
                         d.draggedButton = null
+                        // Released: from where it was let go to its place (the old one, or the new
+                        // one once its row has moved), as the others make room
+                        dockButton.landing = true
+                        dockButton.slideBy(dockButton.dragOffset)
                         if (landing)
                             dock.pins.pin(dockButton.appId, landing.before)
                     }
                     onActiveTranslationChanged: {
-                        if (active)
-                            d.dragAt = dock.vertical ? dockButton.y + dockButton.height / 2 + activeTranslation.y
-                                                     : dockButton.x + dockButton.width / 2 + activeTranslation.x
+                        if (!active)
+                            return
+                        dockButton.dragOffset = dock.vertical ? activeTranslation.y : activeTranslation.x
+                        d.dragAt = (dock.vertical ? dockButton.y + dockButton.height / 2 : dockButton.x + dockButton.width / 2)
+                                   + dockButton.dragOffset
                     }
                 }
             }
@@ -335,6 +396,11 @@ Rectangle {
         groupInline: false
         sortMode: Windows.TasksModel.SortManual
         launchers: dock.pins
+
+        // A button dropped in a new place: the buttons whose place changes slide there (a moved
+        // row keeps its delegate). A button coming or going moves the others at once, as the
+        // separator and the App Library button do.
+        onRowsAboutToBeMoved: d.armSlides()
     }
 
     // Through the apps service: the session starts it, with the activation token of the dock's window
@@ -421,6 +487,20 @@ Rectangle {
         // stays as it is (null). As the macOS Dock: dropping keeps it, only the menu removes it.
         property Item draggedButton: null
         property real dragAt: 0
+
+        // Buttons moving to a new place along the dock (a drop):
+        // decelerating, as the dock's other moves (the Control Center, the App Library), a little
+        // longer than a button's own feedback (150 ms) as the way is longer, shorter than the dock
+        // snapping to an edge (450 ms)
+        readonly property int slideDuration: 300
+
+        // The buttons' places now: the next change slides them from here
+        function armSlides() {
+            for (const button of buttonsLayout.children) {
+                if (button.slideArmed !== undefined)
+                    button.slideArmed = true
+            }
+        }
         readonly property var dropTarget: {
             const dragged = draggedButton
             if (!dragged)

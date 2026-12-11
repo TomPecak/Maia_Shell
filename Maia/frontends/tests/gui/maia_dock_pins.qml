@@ -69,7 +69,7 @@ Window {
         case "state": {
             const m = menu()
             report(n, {
-                dock: buttons().map(b => ({ name: b.objectName.substring(5), running: b.running, active: b.active, at: centre(b) })),
+                dock: buttons().map(b => ({ name: b.objectName.substring(5), running: b.running, active: b.active, at: centre(b), slide: b.slideOffset })),
                 pins: dock.pins.ids,
                 library: { open: library.open, button: centre(dock.libraryButton),
                            items: Driver.findAll(library, i => typeof i.objectName === "string" && i.objectName.startsWith("library:") && i.visible)
