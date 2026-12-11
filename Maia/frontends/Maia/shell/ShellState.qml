@@ -17,7 +17,7 @@ CrossProcessState {
 
     // Where the dock rests, or is snapping to after a release (Qt.TopEdge...), the strip it reserves
     // along that edge and its screen: what the layers above it keep clear of
-    property int dockEdge: Qt.TopEdge
+    property int dockEdge: Qt.LeftEdge
     property int dockStrip: 0
     property string dockScreen: ""
 
