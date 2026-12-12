@@ -39,6 +39,8 @@ Window {
     // --- State ---
 
     property bool detailsPaneVisible: false
+    // Entries dragged inside the window (onto the Bookmarks)
+    readonly property alias folderDrag: folderDragLayer
     readonly property bool maximized: visibility === Window.Maximized || visibility === Window.FullScreen
 
     width: Math.min(1180, Screen.desktopAvailableWidth - 80)
@@ -66,6 +68,7 @@ Window {
 
     onActiveChanged: {
         if (!active) {
+            folderDragLayer.cancel()
             menuLayer.hide()
             // The application that opens the file has the keyboard: it is there
             endOpening()
@@ -716,9 +719,12 @@ Window {
     Shortcut {
         sequence: "Escape"
         // Text fields (address, search, rename) handle Escape themselves
-        enabled: menuLayer.open || fileView.activeFocus
+        enabled: menuLayer.open || folderDragLayer.active || fileView.activeFocus
         onActivated: {
-            if (menuLayer.open)
+            // A drag stops where it began (the release then does nothing)
+            if (folderDragLayer.active)
+                folderDragLayer.cancel()
+            else if (menuLayer.open)
                 menuLayer.hide()
             else
                 explorer.currentTab.clearSelection()
@@ -930,6 +936,10 @@ Window {
                     explorer.startSystemResize(resizeArea.edges)
             }
         }
+    }
+
+    FolderDrag {
+        id: folderDragLayer
     }
 
     // --- Menus ---

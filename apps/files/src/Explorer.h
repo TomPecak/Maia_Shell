@@ -10,6 +10,8 @@
 // Recycle Bin, FolderModel's trash).
 
 #include <QHash>
+#include <QJSValue>
+#include <QUrl>
 #include <QObject>
 #include <QStringList>
 #include <QVariantList>
@@ -85,6 +87,15 @@ public:
     // --- Clipboard ---
     Q_INVOKABLE void copyToClipboard(const QStringList &paths, bool cut);
     Q_INVOKABLE void clearClipboard();
+
+    // --- Dragging onto the Bookmarks (BookmarkDrop) ---
+    // Folders dropped before the bookmark `before` ("" the end): added there, or moved there when
+    // they are bookmarks already. callback(error) once per change ("" when done).
+    Q_INVOKABLE void dropOnBookmarks(const QStringList &paths, const QString &before, const QJSValue &callback = {});
+    // The local paths of a drop's URLs; [] when one is not a local file
+    Q_INVOKABLE QStringList localPaths(const QList<QUrl> &urls) const;
+    // text/uri-list of paths (a drag's data)
+    Q_INVOKABLE QString uriList(const QStringList &paths) const;
 
 Q_SIGNALS:
     void revisionChanged();

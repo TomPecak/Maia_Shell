@@ -47,9 +47,11 @@ qt_add_qml_module(maia-files-app
         qml/FileIcon.qml
         qml/LabelDialog.qml
         qml/TextMenuArea.qml
+        qml/FolderDrag.qml
     SOURCES
         src/Explorer.h src/Explorer.cpp
         src/ExplorerSettings.h src/ExplorerSettings.cpp
+        src/BookmarkDrop.h src/BookmarkDrop.cpp
         src/SingleInstance.h src/SingleInstance.cpp
         src/IconProvider.h
 )
@@ -88,4 +90,10 @@ if(BUILD_TESTING)
     target_link_libraries(tst_explorer_settings PRIVATE Qt6::Core Qt6::Qml Qt6::Test Maia::Paths)
     add_test(NAME maia-files-app-settings COMMAND tst_explorer_settings)
     set_tests_properties(maia-files-app-settings PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # What a drop on the Bookmarks does (src/BookmarkDrop), without the service
+    add_executable(tst_bookmark_drop tests/tst_bookmark_drop.cpp src/BookmarkDrop.h src/BookmarkDrop.cpp)
+    target_include_directories(tst_bookmark_drop PRIVATE src)
+    target_link_libraries(tst_bookmark_drop PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME maia-files-app-bookmark-drop COMMAND tst_bookmark_drop)
 endif()

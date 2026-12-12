@@ -1,5 +1,7 @@
 #include "Explorer.h"
 
+#include "BookmarkDrop.h"
+
 #include <QClipboard>
 #include <QDateTime>
 #include <QDir>
@@ -364,4 +366,27 @@ void Explorer::readClipboard()
     m_clipboardPaths = paths;
     m_clipboardCut = cut;
     Q_EMIT clipboardChanged();
+}
+
+void Explorer::dropOnBookmarks(const QStringList &paths, const QString &before, const QJSValue &callback)
+{
+    if (!m_files)
+        return;
+    // In the order of the drag: each one lands before `before`, after the ones before it
+    for (const BookmarkDrop::Step &step : BookmarkDrop::plan(paths, m_files->bookmarks(), before)) {
+        if (step.kind == BookmarkDrop::Step::Add)
+            m_files->addBookmark(step.path, {}, before, callback);
+        else
+            m_files->moveBookmark(step.id, before, callback);
+    }
+}
+
+QStringList Explorer::localPaths(const QList<QUrl> &urls) const
+{
+    return BookmarkDrop::localPaths(urls);
+}
+
+QString Explorer::uriList(const QStringList &paths) const
+{
+    return QString::fromLatin1(BookmarkDrop::uriList(paths));
 }

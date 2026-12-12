@@ -12,7 +12,7 @@ import Maia.Files
 // The rows and their selection are the tab's FolderModel (Maia.Files); the face only draws them.
 // Mouse: click selects (Ctrl toggles, Shift selects a range), double click opens, the middle
 // button opens a folder in a new tab, the right button shows the menu of the item or of the
-// folder. Keyboard: arrows, Home / End (with Shift), Enter opens. The content slides in
+// folder; an entry dragged goes where it is dropped (a folder onto the Bookmarks). Keyboard: arrows, Home / End (with Shift), Enter opens. The content slides in
 // after every navigation.
 FocusScope {
     id: view
@@ -37,10 +37,19 @@ FocusScope {
             explorer.openEntry(tab.model.get(index), false)
     }
 
+    QtObject {
+        id: d
+
+        // Where the last press on an entry was (window coordinates) and whether it became a drag
+        property point pressAt: Qt.point(0, 0)
+        property bool entryDragging: false
+    }
+
     // --- Interaction shared by the views ---
 
     function pressEntry(index, mouse, item) {
         view.forceActiveFocus()
+        d.pressAt = item.mapToItem(null, mouse.x, mouse.y)
         // Rows of the previous folder, still shown while the new one loads
         if (tab.model.stale)
             return
@@ -70,12 +79,46 @@ FocusScope {
         tab.select(index, mode)
     }
 
-    // The release of a plain click on one of several selected entries: that one alone
+    // The release of a plain click on one of several selected entries: that one alone. The release
+    // of a drag drops it.
     function releaseEntry(index, mouse) {
+        if (d.entryDragging) {
+            d.entryDragging = false
+            explorer.folderDrag.finish()
+            return
+        }
         if (mouse.button !== Qt.LeftButton || (mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)))
             return
         if (tab.selectedCount > 1 && tab.model.isSelected(index) && !mouse.wasHeld)
             tab.select(index, "single")
+    }
+
+    // An entry dragged with the left button, past the system's drag distance: the selection when it
+    // is selected (a press keeps the selection, pressEntry), else the entry alone
+    function dragEntry(index, mouse, item) {
+        const point = item.mapToItem(null, mouse.x, mouse.y)
+        if (!d.entryDragging) {
+            if (!(mouse.buttons & Qt.LeftButton) || tab.renaming.length > 0 || tab.model.stale)
+                return
+            if (Math.hypot(point.x - d.pressAt.x, point.y - d.pressAt.y) < Qt.styleHints.startDragDistance)
+                return
+            const entries = tab.model.isSelected(index) ? tab.selectedEntries : [tab.model.get(index)]
+            if (entries.length === 0 || !entries[0].name)
+                return
+            d.entryDragging = true
+            explorer.folderDrag.begin(entries, "entries", point)
+        }
+        if (explorer.folderDrag.active)
+            explorer.folderDrag.move(point)
+        else
+            d.entryDragging = false   // cancelled (Escape): the rest of the move does nothing
+    }
+
+    function cancelEntryDrag() {
+        if (d.entryDragging) {
+            d.entryDragging = false
+            explorer.folderDrag.cancel()
+        }
     }
 
     function pressBackground(mouse, item) {
@@ -387,8 +430,12 @@ FocusScope {
                         enabled: !row.renaming
                         hoverEnabled: true
                         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+                        // A drag of an entry is the entry's, not a scroll of the view
+                        preventStealing: true
                         onPressed: mouse => view.pressEntry(row.index, mouse, this)
+                        onPositionChanged: mouse => view.dragEntry(row.index, mouse, this)
                         onReleased: mouse => view.releaseEntry(row.index, mouse)
+                        onCanceled: view.cancelEntryDrag()
                         onDoubleClicked: mouse => {
                             if (mouse.button === Qt.LeftButton)
                                 view.openRow(row.index)
@@ -516,8 +563,12 @@ FocusScope {
                         enabled: !cell.renaming
                         hoverEnabled: true
                         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+                        // A drag of an entry is the entry's, not a scroll of the view
+                        preventStealing: true
                         onPressed: mouse => view.pressEntry(cell.index, mouse, this)
+                        onPositionChanged: mouse => view.dragEntry(cell.index, mouse, this)
                         onReleased: mouse => view.releaseEntry(cell.index, mouse)
+                        onCanceled: view.cancelEntryDrag()
                         onDoubleClicked: mouse => {
                             if (mouse.button === Qt.LeftButton)
                                 view.openRow(cell.index)

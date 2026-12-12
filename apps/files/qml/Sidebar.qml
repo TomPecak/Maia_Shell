@@ -11,6 +11,10 @@ import Maia.Files
 // file, the same as Dolphin's); This PC with the home folder, the file system and the drives
 // (expandable); the Recycle Bin. The current place is highlighted; the middle button opens a
 // place in a new tab, the right button shows its menu.
+//
+// Folders dragged onto the Bookmarks are pinned where they are dropped (a line shows where); a
+// bookmark dragged along them moves there. The section takes a drag of this window (FolderDrag)
+// and text/uri-list of another program alike.
 Item {
     id: sidebar
 
@@ -30,6 +34,9 @@ Item {
         anchors.fill: parent
         contentHeight: column.height
         boundsBehavior: Flickable.StopAtBounds
+        // The wheel and the scroll bar scroll it (a desktop pane): a press and move on a place is
+        // a drag of the place
+        interactive: false
         clip: true
         T.ScrollBar.vertical: LScrollBar {}
 
@@ -59,32 +66,159 @@ Item {
                 }
             }
 
-            SectionHeader { text: qsTr("Bookmarks") }
+            // The Bookmarks and where a drop lands in them
+            Item {
+                id: bookmarksSection
 
-            Repeater {
-                model: Files.bookmarks
+                width: parent.width
+                height: bookmarksColumn.height
 
-                delegate: NavItem {
-                    required property var modelData
+                Column {
+                    id: bookmarksColumn
 
-                    path: modelData.path
-                    label: modelData.name
-                    bookmark: modelData
-                    customIcon: modelData.iconName
+                    width: parent.width
+
+                    SectionHeader { text: qsTr("Bookmarks") }
+
+                    Repeater {
+                        id: bookmarkItems
+
+                        model: Files.bookmarks
+
+                        delegate: NavItem {
+                            required property var modelData
+
+                            path: modelData.path
+                            label: modelData.name
+                            bookmark: modelData
+                            customIcon: modelData.iconName
+                        }
+                    }
+
+                    // Where the bookmarks will be, while there are none; while folders are dragged,
+                    // where they go
+                    Rectangle {
+                        x: Theme.spacingXS
+                        width: parent.width - 2 * Theme.spacingXS
+                        height: visible ? hint.implicitHeight + 2 * Theme.spacingS : 0
+                        visible: Files.bookmarks.length === 0
+                        radius: Theme.radiusSmall
+                        color: bookmarkDrop.containsDrag && bookmarkDrop.allowed ? Theme.subtleHover : "transparent"
+                        border.width: sidebar.explorer.folderDrag.allFolders ? 1 : 0
+                        border.color: bookmarkDrop.containsDrag && bookmarkDrop.allowed ? Theme.accent : Theme.stroke
+
+                        Behavior on color { ColorAnimation { duration: Theme.durationFast } }
+
+                        LText {
+                            id: hint
+
+                            x: 26 + Theme.spacingS - Theme.spacingXS
+                            y: Theme.spacingS
+                            width: parent.width - x - Theme.spacingS
+                            text: sidebar.explorer.folderDrag.allFolders ? qsTr("Drop a folder here to pin it")
+                                                                         : qsTr("Pin a folder to keep it here")
+                            font.pixelSize: Theme.fontCaption
+                            color: Theme.textTertiary
+                            wrapMode: Text.Wrap
+                            elide: Text.ElideNone
+                        }
+                    }
                 }
-            }
 
-            // Where the bookmarks will be, while there are none
-            LText {
-                x: 26 + Theme.spacingS
-                width: parent.width - x - Theme.spacingS
-                height: visible ? implicitHeight + Theme.spacingS : 0
-                visible: Files.bookmarks.length === 0
-                text: qsTr("Pin a folder to keep it here")
-                font.pixelSize: Theme.fontCaption
-                color: Theme.textTertiary
-                wrapMode: Text.Wrap
-                elide: Text.ElideNone
+                // The line where the drop lands
+                Rectangle {
+                    x: Theme.spacingXS + Theme.spacingS
+                    width: parent.width - x - Theme.spacingXS - Theme.spacingS
+                    height: 2
+                    radius: 1
+                    color: Theme.accent
+                    y: bookmarkDrop.lineY - 1
+                    opacity: bookmarkDrop.lineVisible ? 1 : 0
+                    visible: opacity > 0
+
+                    Behavior on y {
+                        enabled: bookmarkDrop.lineVisible
+                        NumberAnimation { duration: Theme.durationFast; easing.type: Theme.easingEnter }
+                    }
+                    Behavior on opacity { NumberAnimation { duration: Theme.durationFast } }
+                }
+
+                DropArea {
+                    id: bookmarkDrop
+
+                    // The drag of this window (else another program's): set when it comes in
+                    property bool internal: false
+                    // Only folders: this window's drag says so; another program's are local
+                    // places at least (the service checks the rest)
+                    property bool allowed: false
+                    // The bookmark the drop goes before ("" the end), and where its line is
+                    property string before: ""
+                    property real lineY: 0
+                    // No line where a drop changes nothing (a bookmark next to its own place)
+                    property bool changes: true
+                    readonly property bool lineVisible: containsDrag && allowed && changes && Files.bookmarks.length > 0
+
+                    anchors.fill: parent
+                    keys: ["text/uri-list"]
+
+                    // The gap nearest to y: before the first bookmark whose middle is below it
+                    function place(y) {
+                        const bookmarks = Files.bookmarks
+                        let index = bookmarks.length
+                        for (let i = 0; i < bookmarks.length; ++i) {
+                            const item = bookmarkItems.itemAt(i)
+                            if (item && item.y + item.height / 2 > y) {
+                                index = i
+                                break
+                            }
+                        }
+                        before = index < bookmarks.length ? bookmarks[index].id : ""
+                        const at = bookmarkItems.itemAt(Math.min(index, bookmarks.length - 1))
+                        lineY = !at ? 0 : index < bookmarks.length ? at.y : at.y + at.height
+                        // A bookmark dragged next to its own place stays there
+                        const dragged = internal && sidebar.explorer.folderDrag.source === "bookmark"
+                                        ? bookmarks.findIndex(b => b.path === sidebar.explorer.folderDrag.paths[0]) : -1
+                        changes = dragged < 0 || (index !== dragged && index !== dragged + 1)
+                        if (internal)
+                            sidebar.explorer.folderDrag.hint = !allowed ? qsTr("Only folders can be pinned")
+                                                             : !changes ? ""
+                                                             : dragged >= 0 ? qsTr("Move here") : qsTr("Pin to Bookmarks")
+                    }
+
+                    onEntered: drag => {
+                        internal = drag.source === sidebar.explorer.folderDrag
+                        allowed = internal ? sidebar.explorer.folderDrag.allFolders
+                                           : drag.hasUrls && Explorer.localPaths(drag.urls).length > 0
+                        if (internal)
+                            sidebar.explorer.folderDrag.allowed = allowed
+                        // Another program's drag that cannot land here is refused (its cursor says so)
+                        if (!internal && !allowed) {
+                            drag.accepted = false
+                            return
+                        }
+                        drag.accept(Qt.LinkAction)
+                        place(drag.y)
+                    }
+                    onPositionChanged: drag => place(drag.y)
+                    onExited: {
+                        if (internal) {
+                            sidebar.explorer.folderDrag.hint = ""
+                            sidebar.explorer.folderDrag.allowed = true
+                        }
+                    }
+                    onDropped: drop => {
+                        if (!allowed) {
+                            drop.accepted = false
+                            return
+                        }
+                        const paths = internal ? sidebar.explorer.folderDrag.paths : Explorer.localPaths(drop.urls)
+                        Explorer.dropOnBookmarks(paths, before, error => {
+                            if (error.length > 0)
+                                sidebar.explorer.showToast(error)
+                        })
+                        drop.accept(Qt.LinkAction)
+                    }
+                }
             }
 
             NavDivider {}
@@ -160,6 +294,27 @@ Item {
         Accessible.role: Accessible.Button
         Accessible.name: label
         onClicked: sidebar.tab.navigate(path)
+
+        // A bookmark dragged along the Bookmarks moves there (bookmarkDrop)
+        DragHandler {
+            id: bookmarkDrag
+
+            enabled: item.pinned
+            target: null
+            onActiveChanged: {
+                const point = item.mapToItem(null, centroid.position.x, centroid.position.y)
+                if (active)
+                    sidebar.explorer.folderDrag.begin([{ path: item.path, name: item.label, isDir: true,
+                                                         iconName: item.customIcon || "folder", genericIconName: "" }],
+                                                      "bookmark", point)
+                else
+                    sidebar.explorer.folderDrag.finish()
+            }
+            onCentroidChanged: {
+                if (active && sidebar.explorer.folderDrag.active)
+                    sidebar.explorer.folderDrag.move(item.mapToItem(null, centroid.position.x, centroid.position.y))
+            }
+        }
 
         TapHandler {
             acceptedButtons: Qt.MiddleButton | Qt.RightButton

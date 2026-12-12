@@ -36,6 +36,11 @@ drives), the details pane.
   the user's icon theme, by the names the services give (see `src/Explorer.cpp` `fileIcon`).
 - **Questions inside the window:** conflicts of a copy (replace or merge, skip, keep both, for all),
   deleting from the Recycle Bin for good, Open with.
+- **Bookmarks by dragging:** a folder (or several) dragged from the folder view onto the
+  Bookmarks of the navigation pane is pinned where the line shows; a bookmark dragged along them
+  moves there; a folder that is a bookmark already moves instead of being added twice. An internal
+  drag (`qml/FolderDrag.qml`), what a drop does in `src/BookmarkDrop`; the Bookmarks also take
+  text/uri-list, so a drag from another program (and out of this one) can come later.
 - **Clipboard:** the system one, with KDE's and GNOME's formats for cut files, so a copy here
   pastes in Dolphin or Nautilus and back.
 
