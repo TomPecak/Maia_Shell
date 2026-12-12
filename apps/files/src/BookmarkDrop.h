@@ -35,6 +35,10 @@ struct Step {
 // left as it is.
 QList<Step> plan(const QStringList &paths, const QVariantList &bookmarks, const QString &before);
 
+// The paths a drop on the Bookmarks changes something for: not the standard places shown in
+// Places already ([{ path, hidden }] as Files.places; a hidden one is shown again by a drop)
+QStringList pinnable(const QStringList &paths, const QVariantList &places);
+
 // The local paths of dropped URLs ("file:///home/a%20b" -> "/home/a b"); none when any of them is
 // not a local file (a web address, a remote place: not a folder of the bookmarks)
 QStringList localPaths(const QList<QUrl> &urls);

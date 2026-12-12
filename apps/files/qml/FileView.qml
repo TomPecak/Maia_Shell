@@ -12,7 +12,8 @@ import Maia.Files
 // The rows and their selection are the tab's FolderModel (Maia.Files); the face only draws them.
 // Mouse: click selects (Ctrl toggles, Shift selects a range), double click opens, the middle
 // button opens a folder in a new tab, the right button shows the menu of the item or of the
-// folder; an entry dragged goes where it is dropped (a folder onto the Bookmarks). Keyboard: arrows, Home / End (with Shift), Enter opens. The content slides in
+// folder; an entry (a folder's, a tile or a recent file of Home and This PC) dragged goes where it
+// is dropped (a folder onto the Bookmarks). Keyboard: arrows, Home / End (with Shift), Enter opens. The content slides in
 // after every navigation.
 FocusScope {
     id: view
@@ -596,6 +597,8 @@ FocusScope {
 
             contentHeight: homeColumn.height + Theme.spacingXL
             boundsBehavior: Flickable.StopAtBounds
+            // The wheel and the scroll bar scroll it: a press and move on a tile drags the tile
+            interactive: false
             clip: true
             T.ScrollBar.vertical: LScrollBar {}
 
@@ -744,6 +747,8 @@ FocusScope {
                                     }
                                 }
                                 onDoubleClicked: view.explorer.openEntry(recentRow.modelData, false)
+
+                                EntryDrag { entry: recentRow.modelData }
                             }
                         }
                     }
@@ -772,6 +777,8 @@ FocusScope {
 
             contentHeight: pcColumn.height + Theme.spacingXL
             boundsBehavior: Flickable.StopAtBounds
+            // The wheel and the scroll bar scroll it: a press and move on a tile drags the tile
+            interactive: false
             clip: true
             T.ScrollBar.vertical: LScrollBar {}
 
@@ -953,6 +960,25 @@ FocusScope {
         }
     }
 
+    // A tile or a row of the Home page and This PC dragged (one entry, as the folder view's)
+    component EntryDrag: DragHandler {
+        // { path, name, isDir, iconName, genericIconName }
+        required property var entry
+
+        target: null
+        onActiveChanged: {
+            const point = parent.mapToItem(null, centroid.position.x, centroid.position.y)
+            if (active)
+                view.explorer.folderDrag.begin([entry], "entries", point)
+            else
+                view.explorer.folderDrag.finish()
+        }
+        onCentroidChanged: {
+            if (active && view.explorer.folderDrag.active)
+                view.explorer.folderDrag.move(parent.mapToItem(null, centroid.position.x, centroid.position.y))
+        }
+    }
+
     // Folder tile of the Home page and This PC
     component PlaceTile: T.AbstractButton {
         id: place
@@ -972,6 +998,12 @@ FocusScope {
         Accessible.name: Explorer.revision >= 0 ? Explorer.displayName(path) : ""
         onPressed: selectRequested()
         onDoubleClicked: view.tab.navigate(path)
+
+        EntryDrag {
+            entry: ({ path: place.path, isDir: true, genericIconName: "",
+                      name: place.label.length > 0 ? place.label : Explorer.displayName(place.path),
+                      iconName: Explorer.folderIcon(place.path) })
+        }
 
         TapHandler {
             acceptedButtons: Qt.MiddleButton | Qt.RightButton
@@ -1054,6 +1086,11 @@ FocusScope {
         Accessible.name: entry.name
         onPressed: selectRequested()
         onDoubleClicked: view.tab.navigate(entry.mountPoint)
+
+        EntryDrag {
+            entry: ({ path: driveTile.entry.mountPoint, isDir: true, genericIconName: "",
+                      name: driveTile.entry.name, iconName: Explorer.folderIcon(driveTile.entry.mountPoint) })
+        }
 
         TapHandler {
             acceptedButtons: Qt.MiddleButton | Qt.RightButton

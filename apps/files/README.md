@@ -36,8 +36,9 @@ drives), the details pane.
   the user's icon theme, by the names the services give (see `src/Explorer.cpp` `fileIcon`).
 - **Questions inside the window:** conflicts of a copy (replace or merge, skip, keep both, for all),
   deleting from the Recycle Bin for good, Open with.
-- **Bookmarks by dragging:** a folder (or several) dragged from the folder view onto the
-  Bookmarks of the navigation pane is pinned where the line shows; a bookmark dragged along them
+- **Bookmarks by dragging:** a folder (or several) dragged from the folder view, or a tile of
+  Home and This PC (folders, drives), onto the Bookmarks of the navigation pane is pinned where the
+  line shows (a standard place shown in Places already needs none: the card says so); a bookmark dragged along them
   moves there; a folder that is a bookmark already moves instead of being added twice. An internal
   drag (`qml/FolderDrag.qml`), what a drop does in `src/BookmarkDrop`; the Bookmarks also take
   text/uri-list, so a drag from another program (and out of this one) can come later.

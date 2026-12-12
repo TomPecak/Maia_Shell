@@ -92,6 +92,8 @@ public:
     // Folders dropped before the bookmark `before` ("" the end): added there, or moved there when
     // they are bookmarks already. callback(error) once per change ("" when done).
     Q_INVOKABLE void dropOnBookmarks(const QStringList &paths, const QString &before, const QJSValue &callback = {});
+    // The paths a drop on the Bookmarks changes something for (not a standard place shown in Places)
+    Q_INVOKABLE QStringList pinnable(const QStringList &paths) const;
     // The local paths of a drop's URLs; [] when one is not a local file
     Q_INVOKABLE QStringList localPaths(const QList<QUrl> &urls) const;
     // text/uri-list of paths (a drag's data)

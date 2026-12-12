@@ -151,6 +151,8 @@ Item {
                     // Only folders: this window's drag says so; another program's are local
                     // places at least (the service checks the rest)
                     property bool allowed: false
+                    // Only standard places that Places shows already: nothing to pin
+                    property bool inPlaces: false
                     // The bookmark the drop goes before ("" the end), and where its line is
                     property string before: ""
                     property real lineY: 0
@@ -180,15 +182,19 @@ Item {
                                         ? bookmarks.findIndex(b => b.path === sidebar.explorer.folderDrag.paths[0]) : -1
                         changes = dragged < 0 || (index !== dragged && index !== dragged + 1)
                         if (internal)
-                            sidebar.explorer.folderDrag.hint = !allowed ? qsTr("Only folders can be pinned")
+                            sidebar.explorer.folderDrag.hint = inPlaces ? qsTr("Already in Places")
+                                                             : !allowed ? qsTr("Only folders can be pinned")
                                                              : !changes ? ""
                                                              : dragged >= 0 ? qsTr("Move here") : qsTr("Pin to Bookmarks")
                     }
 
                     onEntered: drag => {
                         internal = drag.source === sidebar.explorer.folderDrag
-                        allowed = internal ? sidebar.explorer.folderDrag.allFolders
-                                           : drag.hasUrls && Explorer.localPaths(drag.urls).length > 0
+                        const folders = internal ? sidebar.explorer.folderDrag.allFolders : drag.hasUrls
+                        const paths = internal ? sidebar.explorer.folderDrag.paths : Explorer.localPaths(drag.urls)
+                        // Standard places shown in Places already need no bookmark
+                        inPlaces = folders && paths.length > 0 && Explorer.pinnable(paths).length === 0
+                        allowed = folders && paths.length > 0 && !inPlaces
                         if (internal)
                             sidebar.explorer.folderDrag.allowed = allowed
                         // Another program's drag that cannot land here is refused (its cursor says so)

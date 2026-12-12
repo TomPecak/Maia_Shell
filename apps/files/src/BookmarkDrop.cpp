@@ -48,6 +48,22 @@ QList<Step> plan(const QStringList &paths, const QVariantList &bookmarks, const 
     return steps;
 }
 
+QStringList pinnable(const QStringList &paths, const QVariantList &places)
+{
+    QStringList shown;
+    for (const QVariant &place : places) {
+        const QVariantMap map = place.toMap();
+        if (!map.value(QStringLiteral("hidden")).toBool())
+            shown.append(normalized(map.value(QStringLiteral("path")).toString()));
+    }
+    QStringList result;
+    for (const QString &path : paths) {
+        if (!path.isEmpty() && !shown.contains(normalized(path)))
+            result.append(path);
+    }
+    return result;
+}
+
 QStringList localPaths(const QList<QUrl> &urls)
 {
     QStringList paths;

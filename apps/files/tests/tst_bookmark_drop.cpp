@@ -91,6 +91,18 @@ private Q_SLOTS:
         QCOMPARE(BookmarkDrop::plan({QString()}, bookmarks, QString()), QList<Step>{});
     }
 
+    void theStandardPlacesShown_needNoBookmark()
+    {
+        const QVariantList places{QVariantMap{{QStringLiteral("path"), QStringLiteral("/home/u")}, {QStringLiteral("hidden"), false}},
+                                  QVariantMap{{QStringLiteral("path"), QStringLiteral("/home/u/Documents")}, {QStringLiteral("hidden"), false}},
+                                  QVariantMap{{QStringLiteral("path"), QStringLiteral("/home/u/Music")}, {QStringLiteral("hidden"), true}}};
+        // Shown in Places already: nothing to do; a hidden one is shown again; any other folder
+        QCOMPARE(BookmarkDrop::pinnable({QStringLiteral("/home/u/Documents/"), QStringLiteral("/home/u")}, places), QStringList{});
+        QCOMPARE(BookmarkDrop::pinnable({QStringLiteral("/home/u/Documents"), QStringLiteral("/home/u/Music"), QStringLiteral("/home/u/Projects")}, places),
+                 (QStringList{QStringLiteral("/home/u/Music"), QStringLiteral("/home/u/Projects")}));
+        QCOMPARE(BookmarkDrop::pinnable({QStringLiteral("/mnt/data")}, {}), QStringList{QStringLiteral("/mnt/data")});
+    }
+
     void droppedUrls_localFilesOnly()
     {
         QCOMPARE(BookmarkDrop::localPaths({QUrl(QStringLiteral("file:///home/u/My%20Files")), QUrl(QStringLiteral("file:///tmp/"))}),

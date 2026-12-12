@@ -381,6 +381,11 @@ void Explorer::dropOnBookmarks(const QStringList &paths, const QString &before, 
     }
 }
 
+QStringList Explorer::pinnable(const QStringList &paths) const
+{
+    return m_files ? BookmarkDrop::pinnable(paths, m_files->places()) : paths;
+}
+
 QStringList Explorer::localPaths(const QList<QUrl> &urls) const
 {
     return BookmarkDrop::localPaths(urls);
