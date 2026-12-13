@@ -38,8 +38,6 @@ void MaskTracker::remove(QQuickItem *item)
 // rectangles are used.
 void MaskTracker::update()
 {
-    static uint32_t updateIndex = 0;
-    qDebug() << "[ INFO ] MaskTracker::update() : " << updateIndex++;
     QRegion region;
     for (QQuickItem *item : std::as_const(m_areas)) {
         if (item->isVisible()) {

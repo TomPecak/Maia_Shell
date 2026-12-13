@@ -1,6 +1,7 @@
 """Lumen's kitchen timer (run.py lumen-timer): a widget under the applications' windows (the bottom
 layer) while it is set, counts or is paused; its alarm comes up over the windows (the top layer)
-until it is stopped or more time is added, then it goes back under them"""
+until it is stopped or more time is added, then it goes back under them; collapsing, expanding and
+the alarm's shake and pulse miss no frame"""
 import time
 
 
@@ -18,10 +19,24 @@ def wait(h, test, timeout=20):
     return st
 
 
+def measure(h, action, arg="", after=0.8):
+    h.cmd("record")
+    time.sleep(0.15)
+    h.cmd(action, arg)
+    time.sleep(after)
+    return h.cmd("frames")
+
+
 def run(h, check):
     end = time.time() + 10
     while layer(h) is None and time.time() < end:
         time.sleep(0.1)
+    # The card comes up (the window's first frames are the compositor's)
+    time.sleep(1.5)
+    h.cmd("collapse", "false")
+    time.sleep(0.8)
+    for state, what in [("true", "collapsing into the pill"), ("false", "expanding into the card")] * 2:
+        check.smooth(measure(h, "collapse", state), f"the timer {what}")
     st = h.cmd("state")
     check(st["status"] == "idle" and layer(h) == "bottom", "set: on the widgets' layer, under the windows", (st["status"], layer(h)))
 
@@ -32,8 +47,12 @@ def run(h, check):
     check(h.cmd("state")["status"] == "paused" and layer(h) == "bottom", "paused: under the windows", layer(h))
     h.cmd("resume")
 
+    h.cmd("record")
     st = wait(h, lambda s: s["status"] == "finished")
-    time.sleep(0.3)
+    time.sleep(1.5)
+    # The shake and the pulse; the layer change is the compositor's (its first frame on top)
+    stats = h.cmd("frames")
+    check(stats["missed"] <= 1, "the alarm's shake and pulse: no frame missed but the layer change", stats)
     check(st["status"] == "finished" and layer(h) == "top", "the alarm: over the windows", (st["status"], layer(h)))
 
     # More time from the alarm: counting again, under the windows

@@ -26,7 +26,8 @@ import "../services"
 // the calendar or the quick settings (the same corner) are open, except during the alarm.
 //
 // The window has a fixed size, the card inside changes its shape (expanded card / pill);
-// the transparent rest of the window does not receive input (MaskArea).
+// the transparent rest of the window does not receive input (MaskArea). Every animation is a
+// NumberAnimation: the start of an Animator misses a frame of the whole process (measured).
 Window {
     id: timerWindow
 
@@ -122,15 +123,15 @@ Window {
     ParallelAnimation {
         id: showAnimation
 
-        OpacityAnimator { target: motion; to: 1; duration: Theme.durationSlow; easing.type: Theme.easingEnter }
-        YAnimator { target: motion; to: 0; duration: Theme.durationSlow; easing.type: Theme.easingEnter }
+        NumberAnimation { target: motion; property: "opacity"; to: 1; duration: Theme.durationSlow; easing.type: Theme.easingEnter }
+        NumberAnimation { target: motion; property: "y"; to: 0; duration: Theme.durationSlow; easing.type: Theme.easingEnter }
     }
 
     ParallelAnimation {
         id: hideAnimation
 
-        OpacityAnimator { target: motion; to: 0; duration: Theme.durationFast; easing.type: Theme.easingExit }
-        YAnimator { target: motion; to: Theme.flyoutOffset / 2; duration: Theme.durationFast; easing.type: Theme.easingExit }
+        NumberAnimation { target: motion; property: "opacity"; to: 0; duration: Theme.durationFast; easing.type: Theme.easingExit }
+        NumberAnimation { target: motion; property: "y"; to: Theme.flyoutOffset / 2; duration: Theme.durationFast; easing.type: Theme.easingExit }
     }
 
     // --- Alarm effects ---
@@ -139,11 +140,11 @@ Window {
     SequentialAnimation {
         id: shake
 
-        XAnimator { target: motion; to: -6; duration: 60; easing.type: Easing.OutQuad }
-        XAnimator { target: motion; to: 6; duration: 90; easing.type: Easing.InOutQuad }
-        XAnimator { target: motion; to: -4; duration: 80; easing.type: Easing.InOutQuad }
-        XAnimator { target: motion; to: 3; duration: 70; easing.type: Easing.InOutQuad }
-        XAnimator { target: motion; to: 0; duration: 60; easing.type: Easing.OutQuad }
+        NumberAnimation { target: motion; property: "x"; to: -6; duration: 60; easing.type: Easing.OutQuad }
+        NumberAnimation { target: motion; property: "x"; to: 6; duration: 90; easing.type: Easing.InOutQuad }
+        NumberAnimation { target: motion; property: "x"; to: -4; duration: 80; easing.type: Easing.InOutQuad }
+        NumberAnimation { target: motion; property: "x"; to: 3; duration: 70; easing.type: Easing.InOutQuad }
+        NumberAnimation { target: motion; property: "x"; to: 0; duration: 60; easing.type: Easing.OutQuad }
     }
 
     // Pulses while the alarm lasts
@@ -154,14 +155,14 @@ Window {
         loops: Animation.Infinite
 
         ParallelAnimation {
-            OpacityAnimator { target: glow; from: 0.15; to: 0.8; duration: 520; easing.type: Easing.InOutSine }
-            ScaleAnimator { target: ring; from: 1; to: 1.07; duration: 520; easing.type: Easing.InOutSine }
-            OpacityAnimator { target: timeText; from: 1; to: 0.45; duration: 520; easing.type: Easing.InOutSine }
+            NumberAnimation { target: glow; property: "opacity"; from: 0.15; to: 0.8; duration: 520; easing.type: Easing.InOutSine }
+            NumberAnimation { target: ring; property: "scale"; from: 1; to: 1.07; duration: 520; easing.type: Easing.InOutSine }
+            NumberAnimation { target: timeText; property: "opacity"; from: 1; to: 0.45; duration: 520; easing.type: Easing.InOutSine }
         }
         ParallelAnimation {
-            OpacityAnimator { target: glow; from: 0.8; to: 0.15; duration: 520; easing.type: Easing.InOutSine }
-            ScaleAnimator { target: ring; from: 1.07; to: 1; duration: 520; easing.type: Easing.InOutSine }
-            OpacityAnimator { target: timeText; from: 0.45; to: 1; duration: 520; easing.type: Easing.InOutSine }
+            NumberAnimation { target: glow; property: "opacity"; from: 0.8; to: 0.15; duration: 520; easing.type: Easing.InOutSine }
+            NumberAnimation { target: ring; property: "scale"; from: 1.07; to: 1; duration: 520; easing.type: Easing.InOutSine }
+            NumberAnimation { target: timeText; property: "opacity"; from: 0.45; to: 1; duration: 520; easing.type: Easing.InOutSine }
         }
 
         onRunningChanged: {
@@ -245,11 +246,11 @@ Window {
                     width: timerWindow.expandedWidth
                     height: timerWindow.expandedHeight
                     opacity: active ? 1 : 0
-                    // Stays visible until it has faded out (the Animator updates the opacity at its end)
+                    // Stays visible until it has faded out
                     visible: active || opacity > 0
 
                     Behavior on opacity {
-                        OpacityAnimator { duration: expanded.active ? Theme.durationSlow : Theme.durationFast }
+                        NumberAnimation { duration: expanded.active ? Theme.durationSlow : Theme.durationFast }
                     }
 
                     // Header
@@ -383,7 +384,7 @@ Window {
                             Accessible.name: qsTr("Reset")
                             onClicked: countdown.reset()
 
-                            Behavior on opacity { OpacityAnimator { duration: Theme.durationNormal } }
+                            Behavior on opacity { NumberAnimation { duration: Theme.durationNormal } }
 
                             contentItem: Item {
                                 LIcon {
@@ -450,7 +451,7 @@ Window {
                     onClicked: countdown.settings.collapsed = false
 
                     Behavior on opacity {
-                        OpacityAnimator { duration: pill.active ? Theme.durationSlow : Theme.durationFast }
+                        NumberAnimation { duration: pill.active ? Theme.durationSlow : Theme.durationFast }
                     }
 
                     background: Rectangle {
@@ -472,7 +473,7 @@ Window {
                             value: timerWindow.ringValue
                             opacity: countdown.status === "idle" ? 0 : 1
 
-                            Behavior on opacity { OpacityAnimator { duration: Theme.durationNormal } }
+                            Behavior on opacity { NumberAnimation { duration: Theme.durationNormal } }
                         }
 
                         LIcon {
@@ -482,7 +483,7 @@ Window {
                             tint: Theme.textSecondary
                             opacity: countdown.status === "idle" ? 1 : 0
 
-                            Behavior on opacity { OpacityAnimator { duration: Theme.durationNormal } }
+                            Behavior on opacity { NumberAnimation { duration: Theme.durationNormal } }
                         }
 
                         LText {
@@ -536,7 +537,7 @@ Window {
         onClicked: countdown.toggle()
 
         scale: pressed ? 0.9 : 1
-        Behavior on scale { ScaleAnimator { duration: Theme.durationFast; easing.type: Theme.easingEnter } }
+        Behavior on scale { NumberAnimation { duration: Theme.durationFast; easing.type: Theme.easingEnter } }
 
         background: Rectangle {
             radius: width / 2
@@ -564,8 +565,8 @@ Window {
         opacity: shown ? 1 : 0
         scale: shown ? 1 : 0.6
 
-        Behavior on opacity { OpacityAnimator { duration: Theme.durationNormal } }
-        Behavior on scale { ScaleAnimator { duration: Theme.durationNormal; easing.type: Easing.OutBack } }
+        Behavior on opacity { NumberAnimation { duration: Theme.durationNormal } }
+        Behavior on scale { NumberAnimation { duration: Theme.durationNormal; easing.type: Easing.OutBack } }
     }
 
     // Row of equally wide chips, cross-fades with the other rows
@@ -583,7 +584,7 @@ Window {
         enabled: active
 
         Behavior on opacity {
-            OpacityAnimator { duration: row.active ? Theme.durationNormal : Theme.durationFast }
+            NumberAnimation { duration: row.active ? Theme.durationNormal : Theme.durationFast }
         }
 
         Repeater {
@@ -612,7 +613,7 @@ Window {
         Accessible.name: text
 
         scale: pressed ? 0.95 : 1
-        Behavior on scale { ScaleAnimator { duration: Theme.durationFast; easing.type: Theme.easingEnter } }
+        Behavior on scale { NumberAnimation { duration: Theme.durationFast; easing.type: Theme.easingEnter } }
 
         background: Rectangle {
             radius: height / 2

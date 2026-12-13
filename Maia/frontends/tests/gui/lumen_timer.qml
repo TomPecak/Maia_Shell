@@ -4,11 +4,18 @@ import "windows"
 import "@DRIVER@" as Driver
 
 // Lumen's kitchen timer, driven by run.py (copied into the frontend's shell/ as _test.qml): its
-// layer (the widgets' while set or counting, over the windows while its alarm lasts)
+// layer (the widgets' while set or counting, over the windows while its alarm lasts) and its frames
 TimerWindow {
     id: timer
 
     property int lastCommand: 0
+    property var frameTimes: []
+    property bool recording: false
+
+    FrameAnimation {
+        running: timer.recording
+        onTriggered: timer.frameTimes.push(frameTime * 1000)
+    }
 
     function report(n, data) {
         console.warn("TEST " + JSON.stringify({ n: n, data: data }))
@@ -39,6 +46,17 @@ TimerWindow {
         case "stop":
             c.reset()
             break
+        case "collapse":
+            c.settings.collapsed = arg === "true"
+            break
+        case "record":
+            frameTimes = []
+            recording = true
+            break
+        case "frames":
+            recording = false
+            report(n, Driver.stats(frameTimes.slice(1)))
+            return
         }
         report(n, "ok")
     }
