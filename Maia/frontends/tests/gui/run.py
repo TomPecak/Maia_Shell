@@ -43,6 +43,8 @@ FRONTENDS = {
     "maia": ("Maia", "maia_app_library.qml", "scenario_maia.py"),
     # The dock's pinned applications with real windows
     "maia-pins": ("Maia", "maia_dock_pins.qml", "scenario_maia_pins.py"),
+    # The widgets of the desktop: the clock's styles
+    "maia-widgets": ("Maia", "maia_widgets.qml", "scenario_maia_widgets.py"),
     "ubuntu": ("Ubuntu 24.04", "ubuntu_launcher_dock.qml", "scenario_ubuntu.py"),
     "xpluna": ("XPLuna", "xpluna_start_menu.qml", "scenario_xpluna.py"),
 }

@@ -4,6 +4,7 @@ import org.kde.layershell 1.0 as LayerShell
 import Maia.Backend
 
 import "menu"
+import "widgets"
 
 Window{
     id: root
@@ -40,6 +41,20 @@ Window{
 
     DesktopMenu {
         id: desktopMenu
+    }
+
+    // The column of widgets in the top right corner, on the desktop under the windows
+    WidgetsState {
+        id: widgetsState
+    }
+
+    WidgetGrid {
+        id: widgets
+
+        ClockWidget {
+            grid: widgets
+            widgetsState: widgetsState
+        }
     }
 
 
