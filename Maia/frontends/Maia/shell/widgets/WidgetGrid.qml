@@ -18,6 +18,8 @@ Item {
     readonly property int columns: 2
     readonly property int margin: 20
     readonly property int radius: 22
+    // What lies under the widgets (the wallpaper), for the glass of a card
+    property Item backdrop: null
 
     // The left (top) of a cell, and the length of a span of cells
     function cellAt(index) {

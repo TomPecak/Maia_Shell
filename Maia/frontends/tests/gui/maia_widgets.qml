@@ -28,6 +28,8 @@ Window {
     property bool recording: false
 
     Image {
+        id: wallpaper
+
         anchors.fill: parent
         source: Qt.resolvedUrl("../assets/waves-macos-big-sur.jpg")
         fillMode: Image.PreserveAspectCrop
@@ -39,6 +41,8 @@ Window {
 
     WidgetGrid {
         id: widgets
+
+        backdrop: wallpaper
 
         ClockWidget {
             id: clockWidget
@@ -56,12 +60,21 @@ Window {
         switch (action) {
         case "state": {
             const p = clockWidget.mapToItem(null, 0, 0)
-            report(n, { style: clockWidget.style, hovered: clockWidget.hovered,
+            const button = name => {
+                const b = Driver.findAll(clockWidget, i => i.objectName === name)[0]
+                const c = b.mapToItem(null, b.width / 2, b.height / 2)
+                return { x: c.x, y: c.y }
+            }
+            report(n, { style: clockWidget.style, material: clockWidget.material, hovered: clockWidget.hovered,
+                        styleButton: button("styleButton"), materialButton: button("materialButton"),
                         card: { x: p.x, y: p.y, width: clockWidget.width, height: clockWidget.height } })
             return
         }
         case "style":
             widgetsState.setClockStyle(arg)
+            break
+        case "material":
+            widgetsState.setClockMaterial(arg)
             break
         case "dark":
             Theme.setDark(arg === "true")

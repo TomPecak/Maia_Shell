@@ -51,6 +51,8 @@ Window{
     WidgetGrid {
         id: widgets
 
+        backdrop: wallpaper
+
         ClockWidget {
             grid: widgets
             widgetsState: widgetsState

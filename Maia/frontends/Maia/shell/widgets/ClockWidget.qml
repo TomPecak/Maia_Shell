@@ -1,15 +1,20 @@
 import QtQuick
+import QtQuick.Shapes
 import org.kde.kirigami as Kirigami
 
 import MaiaFrontend
 
-// The clock of the desktop in one of four styles, after iPadOS's widgets:
+// The clock of the desktop. Its style is how it tells the time, after iPadOS's widgets and StandBy:
 // - analog (small): the Clock widget's face, the day under the middle;
 // - digital (small): the day, large digits, the date;
-// - calendar (small): the Calendar widget's day in red, the date large, the month and the time;
+// - calendar (small): the Calendar widget's day in color, the date large, the month and the time;
+// - stacked (small): StandBy's big digits, the hours over the minutes, the minutes in color;
+// - ring (small): the hour as a ring that fills, the time in it;
 // - wide (two units): the face and, beside it, the day, the time and the date.
-// Under the pointer a round button at the corner switches to the next style and dots show which
-// one it is (as the pages of a Smart Stack); the style is remembered (WidgetsState).
+// Its material is what the card is made of (WidgetMaterial: classic, glass, sunset, night, ocean).
+// Under the pointer two round buttons at the corner switch them: a swatch of the next material and
+// the next style; dots show which style it is (as the pages of a Smart Stack). Both are remembered
+// (WidgetsState).
 WidgetCard {
     id: widget
 
@@ -27,10 +32,17 @@ WidgetCard {
         return text.length > 0 ? text.charAt(0).toUpperCase() + text.slice(1) : text
     }
 
-    function next() {
+    function nextStyle() {
         widgetsState.setClockStyle(styles[(styles.indexOf(style) + 1) % styles.length])
     }
 
+    function nextMaterial() {
+        widgetsState.setClockMaterial(nextMaterialName)
+    }
+
+    readonly property string nextMaterialName: colors.names[(colors.names.indexOf(material) + 1) % colors.names.length]
+
+    material: widgetsState.clockMaterial
     // A small widget in the right column; the wide one across both
     column: style === "wide" ? 0 : 1
     columns: style === "wide" ? 2 : 1
@@ -49,10 +61,9 @@ WidgetCard {
     Style {
         name: "analog"
 
-        ClockFace {
+        Face {
             anchors.fill: parent
             anchors.margins: 12
-            time: widget.now
             caption: widget.now.toLocaleDateString(Qt.locale(), "ddd").toUpperCase()
         }
     }
@@ -64,87 +75,183 @@ WidgetCard {
             x: widget.padding
             y: widget.padding
             width: parent.width - 2 * widget.padding
-            spacing: 0
 
-            Text {
+            WidgetText {
                 width: parent.width
                 text: widget.weekday
-                color: Theme.secondaryLabel
+                color: widget.colors.secondary
                 font.pixelSize: 15
                 font.weight: Font.DemiBold
-                elide: Text.ElideRight
             }
-            Text {
+            WidgetText {
                 text: widget.time
-                color: Theme.label
+                color: widget.colors.text
                 font.pixelSize: 50
                 font.weight: Font.Bold
                 font.features: ({ "tnum": 1 })
             }
         }
 
-        Text {
+        WidgetText {
             x: widget.padding
             anchors.bottom: parent.bottom
             anchors.bottomMargin: widget.padding
             width: parent.width - 2 * widget.padding
             text: widget.date
-            color: Theme.label
+            color: widget.colors.text
             font.pixelSize: 15
             font.weight: Font.DemiBold
-            elide: Text.ElideRight
         }
     }
 
     Style {
         name: "calendar"
 
-        Text {
+        WidgetText {
             x: widget.padding
             y: widget.padding
             width: parent.width - 2 * widget.padding
             text: widget.weekday.toUpperCase()
-            color: Theme.red
+            color: widget.colors.accent
             font.pixelSize: 13
             font.weight: Font.Bold
             font.letterSpacing: 0.5
-            elide: Text.ElideRight
         }
-        Text {
+        WidgetText {
             x: widget.padding - 2
             y: widget.padding + 14
             text: widget.now.getDate()
-            color: Theme.label
+            color: widget.colors.text
             font.pixelSize: 68
             font.weight: Font.Normal
             font.features: ({ "tnum": 1 })
         }
-        Text {
+        WidgetText {
             x: widget.padding
             anchors.bottom: parent.bottom
             anchors.bottomMargin: widget.padding
             width: parent.width - 2 * widget.padding
             // The month on its own ("Grudzień", not the "grudnia" of a date)
             text: widget.capitalized(Qt.locale().standaloneMonthName(widget.now.getMonth(), Locale.LongFormat)) + " · " + widget.time
-            color: Theme.secondaryLabel
+            color: widget.colors.secondary
             font.pixelSize: 13
             font.weight: Font.DemiBold
             font.features: ({ "tnum": 1 })
-            elide: Text.ElideRight
+        }
+    }
+
+    Style {
+        name: "stacked"
+
+        Column {
+            anchors.centerIn: parent
+            spacing: -14
+
+            WidgetText {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: Qt.formatTime(widget.now, "HH")
+                color: widget.colors.text
+                font.pixelSize: 64
+                font.weight: Font.Black
+                font.features: ({ "tnum": 1 })
+            }
+            WidgetText {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: Qt.formatTime(widget.now, "mm")
+                color: widget.colors.secondHand
+                font.pixelSize: 64
+                font.weight: Font.Black
+                font.features: ({ "tnum": 1 })
+            }
+        }
+    }
+
+    Style {
+        name: "ring"
+
+        Item {
+            id: ring
+
+            readonly property real thickness: 10
+            readonly property real radius: (Math.min(width, height) - thickness) / 2
+            // The hour so far; the ring turns on smoothly when a minute ends
+            property real progress: (widget.now.getMinutes() + widget.now.getSeconds() / 60) / 60
+
+            anchors.fill: parent
+            anchors.margins: 14
+
+            Behavior on progress { NumberAnimation { duration: 600; easing.type: Easing.OutCubic } }
+
+            Shape {
+                anchors.fill: parent
+                preferredRendererType: Shape.CurveRenderer
+
+                ShapePath {
+                    strokeColor: widget.colors.dial
+                    strokeWidth: ring.thickness
+                    fillColor: "transparent"
+                    capStyle: ShapePath.RoundCap
+
+                    PathAngleArc {
+                        centerX: ring.width / 2
+                        centerY: ring.height / 2
+                        radiusX: ring.radius
+                        radiusY: ring.radius
+                        startAngle: 0
+                        sweepAngle: 360
+                    }
+                }
+                ShapePath {
+                    strokeColor: widget.colors.secondHand
+                    strokeWidth: ring.thickness
+                    fillColor: "transparent"
+                    capStyle: ShapePath.RoundCap
+
+                    PathAngleArc {
+                        centerX: ring.width / 2
+                        centerY: ring.height / 2
+                        radiusX: ring.radius
+                        radiusY: ring.radius
+                        startAngle: -90
+                        sweepAngle: Math.max(0.5, ring.progress * 360)
+                    }
+                }
+            }
+
+            Column {
+                anchors.centerIn: parent
+                spacing: 0
+
+                WidgetText {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: widget.time
+                    color: widget.colors.text
+                    font.pixelSize: 30
+                    font.weight: Font.Bold
+                    font.features: ({ "tnum": 1 })
+                }
+                WidgetText {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: widget.now.toLocaleDateString(Qt.locale(), "ddd d").toUpperCase()
+                    color: widget.colors.secondary
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: 0.5
+                }
+            }
         }
     }
 
     Style {
         name: "wide"
 
-        ClockFace {
+        Face {
             id: wideFace
 
             x: 12
             y: 12
             width: parent.height - 24
             height: width
-            time: widget.now
         }
 
         Column {
@@ -155,74 +262,83 @@ WidgetCard {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 2
 
-            Text {
+            WidgetText {
                 width: parent.width
                 text: widget.weekday.toUpperCase()
-                color: Theme.red
+                color: widget.colors.accent
                 font.pixelSize: 13
                 font.weight: Font.Bold
                 font.letterSpacing: 0.5
-                elide: Text.ElideRight
             }
-            Text {
+            WidgetText {
                 text: widget.time
-                color: Theme.label
+                color: widget.colors.text
                 font.pixelSize: 46
                 font.weight: Font.Bold
                 font.features: ({ "tnum": 1 })
             }
-            Text {
+            WidgetText {
                 width: parent.width
                 text: widget.date + " " + widget.now.getFullYear()
-                color: Theme.secondaryLabel
+                color: widget.colors.secondary
                 font.pixelSize: 15
                 font.weight: Font.DemiBold
-                elide: Text.ElideRight
             }
         }
     }
 
-    // --- Switching the style ---
+    // --- Switching: the material and the style ---
 
-    // The round button at the top right corner, under the pointer
-    Rectangle {
-        id: switchButton
-
-        readonly property bool shown: widget.hovered
-
+    Row {
         anchors.top: parent.top
         anchors.right: parent.right
         anchors.margins: 8
-        width: 28
-        height: 28
-        radius: 14
-        color: switchArea.containsMouse ? Theme.secondaryFillHover : Theme.secondaryFill
-        opacity: shown ? 1 : 0
-        scale: switchArea.pressed ? 0.88 : 1
+        spacing: 6
+        opacity: widget.hovered ? 1 : 0
         visible: opacity > 0
-        Accessible.role: Accessible.Button
-        Accessible.name: qsTr("Next clock style")
-        Accessible.onPressAction: widget.next()
 
         Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-        Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
-        Behavior on color { ColorAnimation { duration: 120 } }
 
-        Kirigami.Icon {
-            anchors.centerIn: parent
-            width: 14
-            height: 14
-            source: Qt.resolvedUrl("../../assets/icons/go-next-symbolic.svg")
-            isMask: true
-            color: Theme.label
+        // The next material: a swatch of it
+        RoundButton {
+            objectName: "materialButton"
+            Accessible.name: qsTr("Next widget color")
+            onClicked: widget.nextMaterial()
+
+            WidgetMaterial {
+                id: nextLook
+
+                name: widget.nextMaterialName
+            }
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: 16
+                height: 16
+                radius: 8
+                border.width: 1.5
+                border.color: widget.colors.glyph
+                gradient: Gradient {
+                    GradientStop { position: 0; color: nextLook.name === "glass" ? Qt.rgba(1, 1, 1, 0.35) : nextLook.top }
+                    GradientStop { position: 1; color: nextLook.name === "glass" ? Qt.rgba(1, 1, 1, 0.15) : nextLook.bottom }
+                }
+            }
         }
 
-        MouseArea {
-            id: switchArea
+        // The next style
+        RoundButton {
+            objectName: "styleButton"
+            Accessible.name: qsTr("Next clock style")
+            onClicked: widget.nextStyle()
 
-            anchors.fill: parent
-            hoverEnabled: true
-            onClicked: widget.next()
+            Kirigami.Icon {
+                anchors.centerIn: parent
+                width: 14
+                height: 14
+                source: Qt.resolvedUrl("../../assets/icons/go-next-symbolic.svg")
+                isMask: true
+                color: widget.colors.glyph
+            }
         }
     }
 
@@ -246,15 +362,27 @@ WidgetCard {
                 width: 5
                 height: 5
                 radius: 2.5
-                color: modelData === widget.style ? Theme.label : Theme.tertiaryLabel
+                color: modelData === widget.style ? widget.colors.text : widget.colors.faint
 
                 Behavior on color { ColorAnimation { duration: 180 } }
             }
         }
     }
 
+    // --- Building blocks ---
+
+    // The clock face in the widget's colors
+    component Face: ClockFace {
+        time: widget.now
+        dialColor: widget.colors.dial
+        inkColor: widget.colors.hands
+        captionColor: widget.colors.secondary
+        secondColor: widget.colors.secondHand
+        holeColor: widget.colors.colored ? widget.colors.top : Theme.card
+    }
+
     // A style's content: shown while it is the chosen one; the new one settles in from a little
-    // larger as the old one fades
+    // smaller as the old one fades
     component Style: Item {
         id: styleItem
 
@@ -268,5 +396,31 @@ WidgetCard {
 
         Behavior on opacity { NumberAnimation { duration: styleItem.current ? 260 : 140; easing.type: Easing.OutCubic } }
         Behavior on scale { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+    }
+
+    // A round button at the corner: frosted white on a colored material
+    component RoundButton: Rectangle {
+        id: button
+
+        signal clicked()
+
+        width: 28
+        height: 28
+        radius: 14
+        color: buttonArea.containsMouse ? widget.colors.buttonHover : widget.colors.button
+        scale: buttonArea.pressed ? 0.88 : 1
+        Accessible.role: Accessible.Button
+        Accessible.onPressAction: button.clicked()
+
+        Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+        Behavior on color { ColorAnimation { duration: 120 } }
+
+        MouseArea {
+            id: buttonArea
+
+            anchors.fill: parent
+            hoverEnabled: true
+            onClicked: button.clicked()
+        }
     }
 }

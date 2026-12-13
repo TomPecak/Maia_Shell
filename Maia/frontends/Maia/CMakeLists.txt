@@ -79,6 +79,8 @@ qt_add_qml_module(MaiaFrontend
         QML_FILES shell/widgets/WallClock.qml
         QML_FILES shell/widgets/WidgetCard.qml
         QML_FILES shell/widgets/WidgetGrid.qml
+        QML_FILES shell/widgets/WidgetMaterial.qml
+        QML_FILES shell/widgets/WidgetText.qml
         QML_FILES shell/widgets/WidgetsState.qml
         QML_FILES shell/tray/MenuKeys.js
         QML_FILES shell/tray/TrayIcon.qml

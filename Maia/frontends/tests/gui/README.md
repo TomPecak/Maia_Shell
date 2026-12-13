@@ -10,7 +10,7 @@ Maia/frontends/tests/gui/run.py lumen-pins  # Lumen's pinned applications, with 
 Maia/frontends/tests/gui/run.py lumen-timer # Lumen's kitchen timer: its layer
 Maia/frontends/tests/gui/run.py maia      # Maia's App Library
 Maia/frontends/tests/gui/run.py maia-pins  # Maia's dock with its pinned applications, with real windows
-Maia/frontends/tests/gui/run.py maia-widgets # Maia's widgets: the clock's styles, light and dark
+Maia/frontends/tests/gui/run.py maia-widgets # Maia's widgets: the clock's styles and materials, light and dark
 Maia/frontends/tests/gui/run.py ubuntu    # Ubuntu 24.04's launcher and dock
 Maia/frontends/tests/gui/run.py xpluna    # XPLuna's start menu
 ```
@@ -37,8 +37,9 @@ What they check:
   (bottom, under the windows); its alarm comes up over them (top) and goes back when stopped or
   when time is added (the layer as Wayfire reports it);
 - the widgets (Maia, `maia-widgets`): the clock in the top right corner, one unit of the grid, in
-  each style, light and dark (screenshots in the results to look at); under the pointer its button
-  switches to the next style (the wide one takes two units), without a missed frame;
+  each style and material, light and dark (screenshots in the results to look at); under the pointer
+  its buttons switch to the next style (the wide one takes two units) and the next material, without
+  a missed frame;
 - the dock's pinned applications (Maia, `maia-pins`; Maia's own list "dock", apart from Lumen's
   taskbar): a pinned application started from the dock gets its window on its button, in place;
   dragging along the dock pins in another place; the menu removes it from the dock and closes its
