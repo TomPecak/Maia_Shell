@@ -7,6 +7,7 @@ build's `appMaiaServer`, real input through Wayfire's `stipc`.
 ```bash
 Maia/frontends/tests/gui/run.py lumen     # Lumen's start menu
 Maia/frontends/tests/gui/run.py lumen-pins  # Lumen's pinned applications, with real windows
+Maia/frontends/tests/gui/run.py lumen-timer # Lumen's kitchen timer: its layer
 Maia/frontends/tests/gui/run.py maia      # Maia's App Library
 Maia/frontends/tests/gui/run.py maia-pins  # Maia's dock with its pinned applications, with real windows
 Maia/frontends/tests/gui/run.py ubuntu    # Ubuntu 24.04's launcher and dock
@@ -31,6 +32,9 @@ What they check:
   unpins from Start, pins to the taskbar and to Start; the service saves each change. With real
   windows: the window service, Maia's Wayfire plugin `plasma-window-management` from the build, foot
   for the window of a fake application;
+- the kitchen timer (Lumen, `lumen-timer`): set, counting and paused it lies on the widgets' layer
+  (bottom, under the windows); its alarm comes up over them (top) and goes back when stopped or
+  when time is added (the layer as Wayfire reports it);
 - the dock's pinned applications (Maia, `maia-pins`; Maia's own list "dock", apart from Lumen's
   taskbar): a pinned application started from the dock gets its window on its button, in place;
   dragging along the dock pins in another place; the menu removes it from the dock and closes its

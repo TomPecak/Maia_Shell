@@ -17,7 +17,7 @@ import LumenFrontend
 // - taskbar: bottom edge, reserves its area,
 // - flyouts: start menu, calendar and notifications, quick settings, widgets,
 // - notification popups (Maia.Notifications.Center), bottom right above the taskbar,
-// - context menu of the desktop, kitchen timer,
+// - context menu of the desktop, kitchen timer (a widget under the windows, its alarm over them),
 Window {
     id: desktop
 

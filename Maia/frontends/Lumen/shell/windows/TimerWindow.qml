@@ -10,7 +10,13 @@ import Maia.Backend as Maia
 import LumenFrontend
 import "../services"
 
-// Kitchen timer: a widget always visible in the bottom-right corner, above the taskbar.
+// Kitchen timer: a widget in the bottom-right corner of the desktop, above the taskbar.
+//
+// A widget lies on the desktop, under the applications' windows (the bottom layer): set, counting
+// or paused, it waits there and never covers what the user works on. The alarm wants an answer:
+// it comes up over the windows (the top layer) and stays there until it is stopped or more time is
+// added, then goes back under them. The same window, only its layer changes (all of Lumen is one
+// process: no state crosses processes).
 //
 // - quick start: one tap on a preset (3, 5, 8, 10, 15 min) starts the countdown,
 // - own time: the mouse wheel over the time adds / removes a minute, then the play button,
@@ -63,7 +69,7 @@ Window {
     visible: true
 
     LayerShell.Window.scope: "lumen-timer"
-    LayerShell.Window.layer: LayerShell.Window.LayerTop
+    LayerShell.Window.layer: finished ? LayerShell.Window.LayerTop : LayerShell.Window.LayerBottom
     LayerShell.Window.anchors: LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorRight
     LayerShell.Window.exclusionZone: 0
     LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone

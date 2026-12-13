@@ -38,6 +38,8 @@ FRONTENDS = {
     # The taskbar's pinned applications with real windows (the window service, Maia's Wayfire
     # plugin, foot)
     "lumen-pins": ("Lumen", "lumen_pinned_apps.qml", "scenario_lumen_pins.py"),
+    # The kitchen timer's layer: under the windows, its alarm over them
+    "lumen-timer": ("Lumen", "lumen_timer.qml", "scenario_lumen_timer.py"),
     "maia": ("Maia", "maia_app_library.qml", "scenario_maia.py"),
     # The dock's pinned applications with real windows
     "maia-pins": ("Maia", "maia_dock_pins.qml", "scenario_maia_pins.py"),
