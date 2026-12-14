@@ -11,7 +11,8 @@ import MaiaFrontend
 // - stacked (small): StandBy's big digits, the hours over the minutes, the minutes in color;
 // - ring (small): the hour as a ring that fills, the time in it;
 // - wide (two units): the face and, beside it, the day, the time and the date.
-// Its material is what the card is made of (WidgetMaterial: classic, glass, sunset, night, ocean).
+// Its material is what the card is made of (WidgetMaterial: classic, inverse, glass, sunset, night,
+// ocean).
 // Under the pointer two round buttons at the corner switch them: a swatch of the next material and
 // the next style; dots show which style it is (as the pages of a Smart Stack). Both are remembered
 // (WidgetsState).
@@ -378,7 +379,7 @@ WidgetCard {
         inkColor: widget.colors.hands
         captionColor: widget.colors.secondary
         secondColor: widget.colors.secondHand
-        holeColor: widget.colors.colored ? widget.colors.top : Theme.card
+        holeColor: widget.colors.top
     }
 
     // A style's content: shown while it is the chosen one; the new one settles in from a little

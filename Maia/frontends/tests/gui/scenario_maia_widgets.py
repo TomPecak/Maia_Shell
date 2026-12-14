@@ -4,7 +4,7 @@ and the material; the frames meanwhile"""
 import time
 
 STYLES = ["analog", "digital", "calendar", "stacked", "ring", "wide"]
-MATERIALS = ["classic", "glass", "sunset", "night", "ocean"]
+MATERIALS = ["classic", "inverse", "glass", "sunset", "night", "ocean"]
 
 
 def wait(h, test, timeout=5):

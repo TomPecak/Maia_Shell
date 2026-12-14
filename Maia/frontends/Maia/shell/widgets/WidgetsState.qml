@@ -10,7 +10,7 @@ QtObject {
     id: state
 
     readonly property var clockStyles: ["analog", "digital", "calendar", "stacked", "ring", "wide"]
-    readonly property var clockMaterials: ["classic", "glass", "sunset", "night", "ocean"]
+    readonly property var clockMaterials: ["classic", "inverse", "glass", "sunset", "night", "ocean"]
     readonly property string clockStyle: clockStyles.includes(settings.clockStyle) ? settings.clockStyle : clockStyles[0]
     readonly property string clockMaterial: clockMaterials.includes(settings.clockMaterial) ? settings.clockMaterial : clockMaterials[0]
 
