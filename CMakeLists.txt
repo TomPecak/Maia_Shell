@@ -107,6 +107,8 @@ add_subdirectory(Maia/frontends/XPLuna)
 add_subdirectory(Maia/frontends/Maia)
 add_subdirectory(Maia/frontends/Lumen)
 add_subdirectory(Maia/frontends/Experimental)
+add_subdirectory(Maia/frontends/Console)
+add_subdirectory(Maia/frontends/Watch)
 
 # APPS
 add_subdirectory(apps/)
