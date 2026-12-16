@@ -19,9 +19,6 @@ Window {
 
     // The wallpaper's file, drawn here too (not shown) for the glass of a card
     required property url wallpaperSource
-    // TEMPORARY: the window's bounds, tinted, to see them while trying it out
-    readonly property bool showBounds: true
-
     // Room for the cards' shadows (WidgetCard: blur 20, offset 4)
     readonly property int shadowRoom: 28
 
@@ -30,7 +27,7 @@ Window {
 
     width: widgets.width + widgets.margin + ShellState.dockStrip + shadowRoom
     height: widgets.height + widgets.margin + ShellState.dockStrip + shadowRoom
-    color: showBounds ? Qt.rgba(0, 0, 0, 0.25) : "transparent"
+    color: "transparent"
     flags: Qt.FramelessWindowHint
     transientParent: null
     visible: true
