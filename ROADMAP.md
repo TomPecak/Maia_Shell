@@ -37,6 +37,10 @@ contracts (see "Principles" below).
 - [ ] **Close applications before logout, restart and power off** (TODO 2). Today the session ends
       at once: unsaved documents are lost, browsers report a crash. Ask every window to close, wait,
       show who blocks ("cancel" / "end anyway"), respect logind's shutdown inhibitors.
+- [ ] **Displays** (TODO 10). Under Wayfire the shell opens on the screen at 0,0 (often the laptop's
+      panel beside a monitor) and nothing remembers a layout or a primary screen; the shell draws on
+      one screen only. `maia-displays-service` (a layout per set of screens, applied through
+      `wlr-output-management`), `Maia.Displays`, the shell on every screen, a Displays page.
 - [ ] **Lock screen.** There is none: a laptop left alone stays open. Decide between KDE's
       `kscreenlocker` (test only in a virtual machine) and a lock screen of Maia's own (the session
       service locks through logind's `Lock` signal; the shell draws it; unlocking through PAM in a

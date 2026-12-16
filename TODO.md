@@ -398,3 +398,42 @@ Switching between all frontends many times leaves no state of the previous one (
 timers, windows); Maia starts with the frontend chosen last; no frontend's QML names its own id;
 the user's pinned applications are where they were before the change. Tests for the switch (the
 session service's tests, a GUI test through the frontends) and for the optional `frontend`.
+
+## 10. Displays: the primary screen, a layout per set of screens, the shell on every screen
+
+### Problem
+
+Under Wayfire the shell opens on the laptop's built-in panel, not on the external monitor beside
+it (2026-12-16, a laptop with a Dell U2725QE). Wayfire places the outputs in the order they were
+connected (eDP-1 at 0,0, DP-1 at 1920,0) at scale 1.0, and Qt gives a window the screen under its
+position: every layer surface of the shell is at 0,0, so all of them land on eDP-1. Qt's primary
+screen does not decide it (measured in headless Wayfire: the primary was the larger screen, the
+windows were on the one at 0,0). Under KWin the outputs and the primary screen come from the KDE
+settings (KScreen, `kde_output_order`). Nothing of Maia knows the screens: no layout is remembered,
+no primary screen, the shell draws on one screen only.
+
+Workaround until then (the user's `~/.config/maia/<version>/wayfire.ini`): an `[output:<name>]`
+section per screen, the screen for the shell at `position = 0,0`, the others beside it, `scale`
+for a dense monitor.
+
+### Fix
+
+- `maia-displays-service` (Rust): knows the set of connected screens by their EDID (make, model,
+  serial), remembers a layout per set (positions, modes, scales, the primary screen) in
+  `maia-displays-service.json`, applies it: under Wayfire through `wlr-output-management-unstable-v1`;
+  under KWin it reads the KDE layout and leaves applying it to KScreen. A set seen for the first time
+  gets sensible defaults: an external monitor is the primary screen, the scale from the physical
+  size (about 110 logical dpi), the others beside it.
+- `Maia.Displays` (C++): the screens, the primary one, their changes (a `watch`), for the shells and
+  Maia Settings. Data only, no look.
+- The shells: the wallpaper and the widgets on every screen, the dock, the panels and the Control
+  Center on the primary one (an Instantiator over the screens, each window with its
+  `LayerShell.Window.screen`), following screens that come and go without polling.
+- Maia Settings, a Displays page: arrange the screens, scale, mode, the primary screen.
+
+### Done when
+
+Plugging the monitor in and out moves the shell to the right screen at once and restores the
+layout chosen for that set; a new set gets the defaults above; tests: the service's unit tests
+(EDID keys, defaults, the layout file), integration with headless Wayfire's outputs, a GUI test of
+a shell on two screens.
