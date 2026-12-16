@@ -15,8 +15,10 @@ Window{
     // Na Waylandzie pozycji okna nie ustawia się przez x/y (kompozytor je ignoruje),
     // tylko przez layer-shell: warstwę i kotwiczenie do krawędzi ekranu (tu: wszystkie cztery,
     // więc rozmiar daje kompozytor).
+    // The background layer: the wallpaper does not change, it is drawn once. What changes on the
+    // desktop (the widgets) has a small surface of its own on the bottom layer (WidgetsWindow).
     LayerShell.Window.scope: "maia-bottom-layer"
-    LayerShell.Window.layer: LayerShell.Window.LayerBottom
+    LayerShell.Window.layer: LayerShell.Window.LayerBackground
     LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorRight | LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft
     // -1: the wallpaper stays full screen below the dock. 0 would mean "move away from the exclusion
     // zones of other surfaces", and the compositor would shrink it when the dock reserves its strip.
@@ -43,18 +45,18 @@ Window{
         id: desktopMenu
     }
 
-    // The column of widgets in the top right corner, on the desktop under the windows
+    // The column of widgets in the top right corner: a window of its own (the bottom layer)
     WidgetsState {
         id: widgetsState
     }
 
-    WidgetGrid {
-        id: widgets
+    WidgetsWindow {
+        id: widgetsWindow
 
-        backdrop: wallpaper
+        wallpaperSource: wallpaper.source
 
         ClockWidget {
-            grid: widgets
+            grid: widgetsWindow.grid
             widgetsState: widgetsState
         }
     }

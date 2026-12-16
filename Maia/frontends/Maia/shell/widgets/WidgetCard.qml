@@ -1,6 +1,8 @@
 import QtQuick
 import QtQuick.Effects
 
+import Maia.Backend as Maia
+
 import MaiaFrontend
 
 // A widget of the desktop: a card of the grid (WidgetGrid) at its cell, the size of its span. It
@@ -8,8 +10,9 @@ import MaiaFrontend
 //
 // What the card is made of is its material (WidgetMaterial, `colors` for the content): the card of
 // iPadOS with the hairline, a gradient, or glass. Glass is the wallpaper behind the card, blurred:
-// the wallpaper is drawn in the same window (grid.backdrop), so the card can see it, which a
-// layer-shell surface cannot do with the windows below it. A soft shadow sets the card apart.
+// the wallpaper is drawn in the widgets' window too (grid.backdrop, where the screen shows it), as
+// a layer-shell surface cannot see the surfaces below it. A soft shadow sets the card apart. Only
+// the card takes the pointer (MaskArea): the rest of the widgets' window lets it through.
 Item {
     id: card
 
@@ -66,7 +69,9 @@ Item {
 
             anchors.fill: parent
             sourceItem: card.grid.backdrop
-            sourceRect: Qt.rect(card.grid.x + card.x - glass.margin, card.grid.y + card.y - glass.margin, glass.width, glass.height)
+            // In the backdrop's coordinates (it lies in the same window as the grid)
+            sourceRect: Qt.rect(card.grid.x + card.x - card.grid.backdrop.x - glass.margin,
+                                card.grid.y + card.y - card.grid.backdrop.y - glass.margin, glass.width, glass.height)
             live: glass.visible
             visible: false
         }
@@ -128,5 +133,10 @@ Item {
 
     HoverHandler {
         id: hover
+    }
+
+    // The card takes the pointer, the rest of its window lets it through
+    Maia.MaskArea {
+        anchors.fill: parent
     }
 }
