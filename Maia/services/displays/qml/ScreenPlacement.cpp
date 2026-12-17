@@ -15,6 +15,7 @@ ScreenPlacement::ScreenPlacement(QWindow *window)
     // no surface) until it is placed again, instead of being closed for good
     LayerShellQt::Window::get(window)->setCloseOnDismissed(false);
     connect(window, &QWindow::visibleChanged, this, &ScreenPlacement::visibilityChanged);
+    connect(window, &QWindow::screenChanged, this, &ScreenPlacement::windowScreenChanged);
     connect(qGuiApp, &QGuiApplication::screenRemoved, this, &ScreenPlacement::screenRemoved);
     if (window->isVisible())
         m_surfaceScreen = window->screen();

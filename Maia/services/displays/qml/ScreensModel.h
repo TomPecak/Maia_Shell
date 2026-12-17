@@ -4,7 +4,8 @@
 // per screen (a wallpaper on every screen):
 //
 //   Instantiator {
-//       model: ScreensModel { except: desktop.screen }     // the others: the desktop has its own
+//       // the others: the desktop has its own
+//       model: ScreensModel { except: desktop.ScreenPlacement.windowScreen }
 //       delegate: Window {
 //           required property var model
 //           ScreenPlacement.screen: model.screen

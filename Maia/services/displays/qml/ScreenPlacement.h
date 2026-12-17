@@ -33,6 +33,9 @@ class ScreenPlacement : public QObject
 
     // The screen for the window (null: wherever it is)
     Q_PROPERTY(QScreen *screen READ screen WRITE setScreen NOTIFY screenChanged)
+    // The screen the window is on now (QWindow::screen; in QML a Window's `screen` is only a
+    // description of it), e.g. for ScreensModel.except before the primary screen is known
+    Q_PROPERTY(QScreen *windowScreen READ windowScreen NOTIFY windowScreenChanged)
 
 public:
     explicit ScreenPlacement(QWindow *window);
@@ -40,6 +43,7 @@ public:
 
     QScreen *screen() const { return m_screen; }
     void setScreen(QScreen *screen);
+    QScreen *windowScreen() const { return m_window->screen(); }
 
     // The screen the window's surface is on now (null: hidden, or its screen went)
     QScreen *surfaceScreen() const { return m_surfaceScreen; }
@@ -48,6 +52,7 @@ public:
 
 Q_SIGNALS:
     void screenChanged();
+    void windowScreenChanged();
 
 private:
     void visibilityChanged(bool visible);

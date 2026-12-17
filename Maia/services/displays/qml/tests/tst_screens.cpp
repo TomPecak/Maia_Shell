@@ -127,6 +127,7 @@ void TestScreens::aWindowIsPlacedBeforeItIsShown()
     QVERIFY(placement);
     // Told before it is shown: shown there, nothing made again
     QCOMPARE(window->screen(), dell);
+    QCOMPARE(placement->windowScreen(), dell);
     window->show();
     QCOMPARE(placement->surfaceScreen(), dell);
     QCOMPARE(placement->moves(), 0);
