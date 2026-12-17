@@ -1,5 +1,6 @@
 import QtQuick
 import org.kde.layershell 1.0 as LayerShell
+import Maia.Displays
 
 import MaiaFrontend
 
@@ -32,6 +33,8 @@ Window {
     transientParent: null
     visible: true
 
+    // On the primary screen, moved when it changes (Maia.Displays)
+    ScreenPlacement.screen: Displays.primaryScreen
     LayerShell.Window.scope: "maia-widgets"
     LayerShell.Window.layer: LayerShell.Window.LayerBottom
     LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorRight

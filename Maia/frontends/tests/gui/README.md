@@ -11,6 +11,8 @@ Maia/frontends/tests/gui/run.py lumen-timer # Lumen's kitchen timer: its layer
 Maia/frontends/tests/gui/run.py maia      # Maia's App Library
 Maia/frontends/tests/gui/run.py maia-pins  # Maia's dock with its pinned applications, with real windows
 Maia/frontends/tests/gui/run.py maia-widgets # Maia's widgets: the clock's styles and materials, light and dark
+Maia/frontends/tests/gui/run.py lumen-screens # Lumen on two screens, with the displays service
+Maia/frontends/tests/gui/run.py maia-screens  # Maia (its bottom and top layers) on two screens
 Maia/frontends/tests/gui/run.py ubuntu    # Ubuntu 24.04's launcher and dock
 Maia/frontends/tests/gui/run.py xpluna    # XPLuna's start menu
 ```
@@ -36,6 +38,12 @@ What they check:
 - the kitchen timer (Lumen, `lumen-timer`): set, counting and paused it lies on the widgets' layer
   (bottom, under the windows); its alarm comes up over them (top) and goes back when stopped or
   when time is added (the layer as Wayfire reports it);
+- two screens (`lumen-screens`, `maia-screens`): Wayfire with HEADLESS-1 (1280x800) and HEADLESS-2
+  (1920x1080) and the displays service, which makes the larger one primary; every surface of the
+  shell is on the primary screen, a wallpaper on each; another primary screen chosen moves them all
+  (and a flyout opens there); a third screen plugged in through Wayfire's IPC gets a wallpaper only,
+  and unplugged the primary screen chosen for two screens comes back (the surfaces' outputs as
+  Wayfire reports them);
 - the widgets (Maia, `maia-widgets`): the clock in the top right corner, one unit of the grid, in
   each style and material, light and dark (screenshots in the results to look at); under the pointer
   its buttons switch to the next style (the wide one takes two units) and the next material, without

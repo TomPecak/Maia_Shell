@@ -1,5 +1,6 @@
 import QtQuick
 import org.kde.layershell 1.0 as LayerShell
+import Maia.Displays
 
 import Maia.Apps
 import Maia.Backend as Maia
@@ -110,6 +111,8 @@ Window{
 
     // Na Waylandzie pozycji okna nie ustawia się przez x/y (kompozytor je ignoruje),
     // tylko przez layer-shell: warstwę i kotwiczenie do krawędzi ekranu.
+    // On the primary screen, moved when it changes (Maia.Displays)
+    ScreenPlacement.screen: Displays.primaryScreen
     LayerShell.Window.scope: "maia-top-layer"
     LayerShell.Window.layer: LayerShell.Window.LayerTop
     LayerShell.Window.anchors: layerAnchors

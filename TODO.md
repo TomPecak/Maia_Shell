@@ -432,6 +432,13 @@ for a dense monitor.
   `LayerShell.Window.screen`), following screens that come and go without polling.
 - Maia Settings, a Displays page: arrange the screens, scale, mode, the primary screen.
 
+Status (branch `maia/shell-screens`, 2026-12-17): Lumen and Maia put every window on the primary
+screen (`ScreenPlacement.screen: Displays.primaryScreen`, a new surface when it changes, back after
+its screen is unplugged) and the wallpaper alone on the other screens (`ScreensModel`); tested in
+headless Wayfire (`tst_screens`, `run.py lumen-screens|maia-screens`). Still open: the widgets and
+the desktop's menu on the other screens; Ubuntu 24.04, XPLuna, Console and Watch (their windows go
+where Qt puts them, the screen at 0,0).
+
 ### Done when
 
 Plugging the monitor in and out moves the shell to the right screen at once and restores the

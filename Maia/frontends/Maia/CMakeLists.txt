@@ -20,6 +20,7 @@ qt_add_qml_module(MaiaFrontend
         QML_FILES shell/AvailableFonts.qml
         QML_FILES shell/LayerOverlay.qml
         QML_FILES shell/LayerTop.qml
+        QML_FILES shell/ScreenWallpaperWindow.qml
         QML_FILES shell/ShellState.qml
         QML_FILES shell/StripItem.qml
         QML_FILES shell/controlcenter/AnalogClock.qml

@@ -1,5 +1,6 @@
 import QtQuick
 import org.kde.layershell 1.0 as LayerShell
+import Maia.Displays
 
 import Maia.Backend
 
@@ -11,6 +12,10 @@ Window{
 
     visible: true
 
+
+    // On the primary screen, moved when it changes (Maia.Displays); the wallpaper alone on the
+    // other screens (below)
+    ScreenPlacement.screen: Displays.primaryScreen
 
     // Na Waylandzie pozycji okna nie ustawia się przez x/y (kompozytor je ignoruje),
     // tylko przez layer-shell: warstwę i kotwiczenie do krawędzi ekranu (tu: wszystkie cztery,
@@ -43,6 +48,20 @@ Window{
 
     DesktopMenu {
         id: desktopMenu
+    }
+
+    // The wallpaper on every other screen: a window per screen, made and dropped as screens come
+    // and go (or another one becomes the primary)
+    Instantiator {
+        model: ScreensModel {
+            except: Displays.primaryScreen ? Displays.primaryScreen : root.ScreenPlacement.windowScreen
+        }
+        delegate: ScreenWallpaperWindow {
+            required property var model
+
+            targetScreen: model.screen
+            wallpaperSource: wallpaper.source
+        }
     }
 
     // The column of widgets in the top right corner: a window of its own (the bottom layer)
