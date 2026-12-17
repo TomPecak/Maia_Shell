@@ -1,0 +1,29 @@
+[package]
+name = "maia-displays-service"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+description = "Maia displays service: the screens, a layout per set of screens and the primary screen, served over Cap'n Proto"
+publish = false
+
+[lib]
+name = "maia_displays"
+path = "src/lib.rs"
+
+[[bin]]
+name = "maia-displays-service"
+path = "src/main.rs"
+
+[dependencies]
+capnp = "0.27.2"
+capnp-rpc = "0.27.1"
+futures = "0.3.34"
+tokio = { version = "1.54", features = ["rt", "net", "io-util", "macros", "signal", "time", "sync", "fs"] }
+tokio-util = { version = "0.7.20", features = ["compat"] }
+wayland-client = "0.31.15"
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[build-dependencies]
+capnpc = "0.27.0"
