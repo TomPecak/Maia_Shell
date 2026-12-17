@@ -7,7 +7,7 @@ input through Wayfire's stipc. They check what the menus show and start (with an
 token) and how long the frames take (over 28 ms: a frame missed at 60 Hz, which shows as about
 33 ms).
 
-    run.py lumen|lumen-pins|maia|maia-pins|ubuntu|xpluna [--build DIR] [--scenario FILE] [--keep]
+    run.py lumen|lumen-pins|lumen-screens|maia|maia-pins|maia-screens|ubuntu|xpluna [--build DIR] [--scenario FILE] [--keep]
 
 Needs wayfire with the ipc, ipc-rules, stipc and xdg-activation plugins, and a build with
 appMaiaServer, the QML modules and maia-apps-service. Nothing of a running Maia session is used:
@@ -45,12 +45,19 @@ FRONTENDS = {
     "maia-pins": ("Maia", "maia_dock_pins.qml", "scenario_maia_pins.py"),
     # The widgets of the desktop: the clock's styles
     "maia-widgets": ("Maia", "maia_widgets.qml", "scenario_maia_widgets.py"),
+    # Two screens and the displays service: every window on the primary one, the wallpaper on both
+    "lumen-screens": ("Lumen", "lumen_screens.qml", "scenario_screens.py"),
+    "maia-screens": ("Maia", "maia_screens.qml", "scenario_screens.py"),
     "ubuntu": ("Ubuntu 24.04", "ubuntu_launcher_dock.qml", "scenario_ubuntu.py"),
     "xpluna": ("XPLuna", "xpluna_start_menu.qml", "scenario_xpluna.py"),
 }
 
 # Frontends tested with windows: the window service on Wayfire (plasma-window-management)
 WITH_WINDOWS = {"lumen-pins", "maia-pins"}
+
+# Frontends tested on two screens (HEADLESS-1 1280x800, HEADLESS-2 1920x1080) with the displays
+# service on Wayfire (its default layout: the larger one primary at 0,0)
+WITH_SCREENS = {"lumen-screens", "maia-screens"}
 
 # The pinned applications a test starts with (the service's file, as a user left it)
 PINS = {
@@ -159,10 +166,13 @@ class Harness:
         with open(ini, "w") as f:
             plugins = "ipc ipc-rules stipc xdg-activation" + (" plasma-window-management" if windows else "")
             f.write(f"[core]\nplugins = {plugins}\n\n[output:HEADLESS-1]\nmode = 1280x800@60000\n")
+            if self.frontend in WITH_SCREENS:
+                f.write("\n[output:HEADLESS-2]\nmode = 1920x1080@60000\n")
             if windows:
                 f.write("\n[plasma-window-management]\nallowed_clients = maia-windows-service\n")
         self.ipc_socket = os.path.join(self.run_dir, "wf.sock")
-        wenv = dict(env, WLR_BACKENDS="headless", WLR_HEADLESS_OUTPUTS="1", WLR_LIBINPUT_NO_DEVICES="1",
+        outputs = "2" if self.frontend in WITH_SCREENS else "1"
+        wenv = dict(env, WLR_BACKENDS="headless", WLR_HEADLESS_OUTPUTS=outputs, WLR_LIBINPUT_NO_DEVICES="1",
                     WLR_RENDER_DRM_DEVICE="/dev/dri/renderD128", _WAYFIRE_SOCKET=self.ipc_socket)
         if windows:
             # Maia's plugin from the build, as the session loads it from the prefix
@@ -180,6 +190,12 @@ class Harness:
             env["MAIA_WINDOWS_SOCKET"] = os.path.join(self.run_dir, "windows.sock")
             self.start([os.path.join(self.build, "cargo/debug/maia-windows-service")], env, "windows.log")
             self.wait_for(env["MAIA_WINDOWS_SOCKET"], "maia-windows-service")
+        if self.frontend in WITH_SCREENS:
+            # Its layouts in maia-config (MAIA_CONFIG_DIR), the compositor's screens through
+            # wlr-output-management
+            env["MAIA_DISPLAYS_SOCKET"] = os.path.join(self.run_dir, "displays.sock")
+            self.start([os.path.join(self.build, "cargo/debug/maia-displays-service")], env, "displays.log")
+            self.wait_for(env["MAIA_DISPLAYS_SOCKET"], "maia-displays-service")
 
         # A copy of the frontend with the tested file in its shell/
         name, test, _ = FRONTENDS[self.frontend]

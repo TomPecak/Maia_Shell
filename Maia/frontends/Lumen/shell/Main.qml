@@ -1,5 +1,6 @@
 import QtQuick
 import org.kde.layershell 1.0 as LayerShell
+import Maia.Displays
 import Maia.Appearance
 import Maia.Session
 
@@ -13,7 +14,8 @@ import LumenFrontend
 //
 // Every part of the shell is a separate Wayland layer-shell surface, all of them run
 // in this process and share Theme (design tokens) and Shell (state) singletons:
-// - desktop (this window): wallpaper and desktop clock, background layer,
+// - desktop (this window): wallpaper and desktop clock, background layer, on the primary screen
+//   (Maia.Displays; every window of the shell is there), the wallpaper alone on the other screens,
 // - taskbar: bottom edge, reserves its area,
 // - flyouts: start menu, calendar and notifications, quick settings, widgets,
 // - notification popups (Maia.Notifications.Center), bottom right above the taskbar,
@@ -28,6 +30,8 @@ Window {
     visible: true
     title: "Lumen"
 
+    // On the primary screen, moved when it changes (Maia.Displays)
+    ScreenPlacement.screen: Displays.primaryScreen
     LayerShell.Window.scope: "lumen-desktop"
     LayerShell.Window.layer: LayerShell.Window.LayerBackground
     LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom
@@ -74,6 +78,19 @@ Window {
 
     // Colors of the applications follow the theme (when enabled in quick settings)
     AppColorSync {}
+
+    // The wallpaper on every other screen: a window per screen, made and dropped as screens come
+    // and go (or another one becomes the primary)
+    Instantiator {
+        model: ScreensModel {
+            except: Displays.primaryScreen ? Displays.primaryScreen : desktop.ScreenPlacement.windowScreen
+        }
+        delegate: ScreenWallpaperWindow {
+            required property var model
+
+            targetScreen: model.screen
+        }
+    }
 
     TaskbarWindow {}
     StartMenuWindow {}

@@ -50,6 +50,7 @@ qt_add_qml_module(LumenFrontend
         components/TaskbarButton.qml
         components/ToggleTile.qml
         shell/desktop/DesktopClock.qml
+        shell/desktop/ScreenWallpaperWindow.qml
         shell/desktop/Wallpaper.qml
         shell/services/AppColorSync.qml
         shell/services/CountdownTimer.qml

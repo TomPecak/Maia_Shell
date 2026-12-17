@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import org.kde.layershell 1.0 as LayerShell
+import Maia.Displays
 import Maia.Apps
 import Maia.Windows as Windows
 import Maia.Notifications.Center
@@ -32,6 +33,8 @@ Window {
     transientParent: null
     visible: true
 
+    // On the primary screen, moved when it changes (Maia.Displays)
+    ScreenPlacement.screen: Displays.primaryScreen
     LayerShell.Window.scope: "lumen-taskbar"
     LayerShell.Window.layer: LayerShell.Window.LayerTop
     LayerShell.Window.anchors: LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight

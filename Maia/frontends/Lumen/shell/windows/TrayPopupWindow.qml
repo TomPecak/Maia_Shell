@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import org.kde.layershell 1.0 as LayerShell
+import Maia.Displays
 
 import Maia.Tray
 
@@ -38,6 +39,8 @@ Window {
     transientParent: null
     visible: open || overflow.visible || menu.visible || d.anySubmenuVisible
 
+    // On the primary screen, moved when it changes (Maia.Displays)
+    ScreenPlacement.screen: Displays.primaryScreen
     LayerShell.Window.scope: "lumen-tray-popup"
     LayerShell.Window.layer: LayerShell.Window.LayerOverlay
     LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom

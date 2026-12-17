@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Effects
 import QtQuick.Templates as T
 import org.kde.layershell 1.0 as LayerShell
+import Maia.Displays
 
 import Maia.Backend as Maia
 
@@ -69,6 +70,8 @@ Window {
     transientParent: null
     visible: true
 
+    // On the primary screen, moved when it changes (Maia.Displays)
+    ScreenPlacement.screen: Displays.primaryScreen
     LayerShell.Window.scope: "lumen-timer"
     LayerShell.Window.layer: finished ? LayerShell.Window.LayerTop : LayerShell.Window.LayerBottom
     LayerShell.Window.anchors: LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorRight
