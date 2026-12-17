@@ -57,7 +57,7 @@ QHash<int, QByteArray> OutputsModel::roleNames() const
         {NameRole, "name"},
         {DescriptionRole, "description"},
         {MakeRole, "make"},
-        {ModelRole, "model"},
+        {ModelRole, "modelName"},
         {BuiltInRole, "builtIn"},
         {EnabledRole, "enabled"},
         {PrimaryRole, "primary"},

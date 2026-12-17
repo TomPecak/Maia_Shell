@@ -27,9 +27,10 @@ class Displays : public QObject
     Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)
     // It has the compositor's screens
     Q_PROPERTY(bool available READ available NOTIFY stateChanged)
-    // The screens can be arranged here (false under KWin: KDE's settings arrange them)
+    // The screens can be arranged (apply, setPrimary); false when the compositor has no protocol for it
     Q_PROPERTY(bool canConfigure READ canConfigure NOTIFY stateChanged)
-    // The layout of this set of screens is the one the user chose (else the default)
+    // The layout of this set of screens is the one the user chose (else the default); always under
+    // KWin, which keeps its layouts itself
     Q_PROPERTY(bool remembered READ remembered NOTIFY stateChanged)
     Q_PROPERTY(QString backend READ backend NOTIFY stateChanged)
     // The id of the primary screen; its connector ("DP-1") and its QScreen
@@ -55,7 +56,7 @@ public:
     // The QScreen of a screen by its id (null: not connected, or Qt does not know it yet)
     Q_INVOKABLE QScreen *screenFor(const QString &id) const;
 
-    // Makes a screen the primary one (remembered for this set of screens)
+    // Makes a screen the primary one (remembered for this set of screens: by the service, or by KWin)
     Q_INVOKABLE void setPrimary(const QString &id);
 
 Q_SIGNALS:

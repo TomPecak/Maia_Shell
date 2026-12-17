@@ -210,7 +210,7 @@ QHash<int, QByteArray> DisplayLayout::roleNames() const
         {RefreshRatesRole, "refreshRates"},
         {ScalesRole, "scales"},
         {MakeRole, "make"},
-        {ModelRole, "model"},
+        {ModelRole, "modelName"},
         {DiagonalRole, "diagonal"},
     };
 }
