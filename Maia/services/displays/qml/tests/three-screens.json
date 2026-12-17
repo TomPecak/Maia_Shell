@@ -1,0 +1,9 @@
+{
+    "synchronousWindowSystemEvents": true,
+    "windowFrameMargins": false,
+    "screens": [
+        { "name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "logicalDpi": 96, "logicalBaseDpi": 96, "dpr": 1 },
+        { "name": "DP-1", "x": 1920, "y": 0, "width": 3072, "height": 1728, "logicalDpi": 96, "logicalBaseDpi": 96, "dpr": 1.25 },
+        { "name": "HDMI-A-1", "x": 4992, "y": 0, "width": 1280, "height": 720, "logicalDpi": 96, "logicalBaseDpi": 96, "dpr": 1 }
+    ]
+}
