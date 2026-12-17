@@ -194,7 +194,7 @@ void TestDisplays::applyAndRevert()
     layout.apply();
     QTRY_VERIFY(layout.confirming());
     QTRY_COMPARE(value(layout, Laptop, DisplayLayout::ScaleRole).toDouble(), 1.5);
-    layout.revert();
+    layout.restore();
     QVERIFY(!layout.confirming());
     // The layout before comes back
     QTRY_COMPARE(value(layout, Laptop, DisplayLayout::ScaleRole).toDouble(), 1.0);

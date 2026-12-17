@@ -1,0 +1,10 @@
+<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">
+    <style
+        type="text/css"
+        id="current-color-scheme">
+        .ColorScheme-Text {
+            color:#232629;
+        }
+    </style>
+    <path d="M6.5 1a5.5 5.5 0 1 0 3.405 9.82l3.888 3.887.707-.707-3.887-3.888A5.5 5.5 0 0 0 6.5 1zm0 1a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM6 4v2H4v1h2v2h1V7h2V6H7V4z" class="ColorScheme-Text" fill="currentColor"/>
+</svg>

@@ -1,0 +1,46 @@
+{
+    "id": "displays",
+    "name": "Displays",
+    "description": "Arrangement, resolution, scale and the primary display",
+    "description[pl]": "Układ, rozdzielczość, skala i ekran główny",
+    "icon": "preferences-desktop-display-randr-symbolic",
+    "order": 45,
+    "main": "DisplaysPage.qml",
+    "formFactors": [
+        "desktop"
+    ],
+    "keywords": [
+        "displays",
+        "display",
+        "screen",
+        "monitor",
+        "resolution",
+        "scale",
+        "scaling",
+        "refresh",
+        "rate",
+        "orientation",
+        "rotation",
+        "primary",
+        "arrangement",
+        "external",
+        "projector"
+    ],
+    "keywords[pl]": [
+        "ekrany",
+        "ekran",
+        "wyświetlacz",
+        "monitor",
+        "rozdzielczość",
+        "skala",
+        "skalowanie",
+        "odświeżanie",
+        "częstotliwość",
+        "orientacja",
+        "obrót",
+        "główny",
+        "układ",
+        "zewnętrzny",
+        "projektor"
+    ]
+}

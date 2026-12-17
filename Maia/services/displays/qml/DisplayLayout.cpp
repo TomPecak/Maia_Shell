@@ -92,7 +92,7 @@ DisplayLayout::DisplayLayout(QObject *parent)
         m_secondsLeft = std::max(0, m_secondsLeft - 1);
         Q_EMIT secondsLeftChanged();
         if (m_secondsLeft == 0)
-            revert();
+            restore();
     });
     connect(DisplaysConnection::instance(), &DisplaysConnection::stateChanged, this, &DisplayLayout::stateChanged);
     reset();
@@ -129,6 +129,12 @@ QVariant DisplayLayout::data(const QModelIndex &index, int role) const
     case Qt::DisplayRole:
     case NameRole: return o->name;
     case DescriptionRole: return o->description;
+    case MakeRole: return o->make;
+    case ModelRole: return o->model;
+    case DiagonalRole:
+        return o->physicalWidth > 0 && o->physicalHeight > 0
+                   ? std::round(std::hypot(double(o->physicalWidth), double(o->physicalHeight)) / 25.4 * 10) / 10
+                   : 0.0;
     case BuiltInRole: return o->builtIn;
     case EnabledRole: return c.enabled;
     case PrimaryRole: return c.id == m_layout.primary;
@@ -203,6 +209,9 @@ QHash<int, QByteArray> DisplayLayout::roleNames() const
         {SizesRole, "sizes"},
         {RefreshRatesRole, "refreshRates"},
         {ScalesRole, "scales"},
+        {MakeRole, "make"},
+        {ModelRole, "model"},
+        {DiagonalRole, "diagonal"},
     };
 }
 
@@ -230,6 +239,12 @@ QRect DisplayLayout::bounds() const
     return rect;
 }
 
+void DisplayLayout::bump()
+{
+    ++m_revision;
+    Q_EMIT revisionChanged();
+}
+
 void DisplayLayout::reset()
 {
     const int before = rowCount();
@@ -242,6 +257,7 @@ void DisplayLayout::reset()
     Q_EMIT dirtyChanged();
     Q_EMIT primaryRowChanged();
     Q_EMIT boundsChanged();
+    bump();
 }
 
 void DisplayLayout::stateChanged()
@@ -261,6 +277,7 @@ void DisplayLayout::stateChanged()
         // The same screens, edits pending: their modes may have changed, the edits stay
         m_base = state;
         Q_EMIT dirtyChanged();
+        bump();
     }
 }
 
@@ -273,6 +290,7 @@ void DisplayLayout::changed(int)
     Q_EMIT boundsChanged();
     Q_EMIT primaryRowChanged();
     setError({});
+    bump();
 }
 
 void DisplayLayout::tidy()
@@ -470,7 +488,7 @@ void DisplayLayout::keep()
     reset();
 }
 
-void DisplayLayout::revert()
+void DisplayLayout::restore()
 {
     if (!m_confirming)
         return;

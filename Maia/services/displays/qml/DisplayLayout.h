@@ -7,7 +7,7 @@
 // screens (moveTo: dropped screens snap edge to edge, never overlapping), picks their size, refresh
 // rate, scale, rotation, turns them on and off and chooses the primary one; apply() hands the whole
 // layout to the service. Then the user has `confirmSeconds` to keep it (keep()); otherwise, or with
-// revert(), the layout before comes back, as GNOME and Windows do (a screen left black, a mode the
+// restore(), the layout before comes back, as GNOME and Windows do (a screen left black, a mode the
 // monitor cannot show, cannot lock the user out). The arithmetic is here, the look in the page.
 
 #include <QAbstractListModel>
@@ -38,7 +38,7 @@ class DisplayLayout : public QAbstractListModel
     Q_PROPERTY(bool dirty READ dirty NOTIFY dirtyChanged)
     // A layout is on its way to the compositor
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
-    // Applied, waiting for keep() or revert(); secondsLeft until it reverts by itself
+    // Applied, waiting for keep() or restore(); secondsLeft until it reverts by itself
     Q_PROPERTY(bool confirming READ confirming NOTIFY confirmingChanged)
     Q_PROPERTY(int secondsLeft READ secondsLeft NOTIFY secondsLeftChanged)
     Q_PROPERTY(int confirmSeconds READ confirmSeconds CONSTANT)
@@ -48,6 +48,8 @@ class DisplayLayout : public QAbstractListModel
     Q_PROPERTY(int primaryRow READ primaryRow NOTIFY primaryRowChanged)
     // The rectangle around all screens that are on (logical pixels), for drawing the arrangement
     Q_PROPERTY(QRect bounds READ bounds NOTIFY boundsChanged)
+    // Grows with every change: bindings that read data() use it as their dependency
+    Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
 
 public:
     enum Role {
@@ -74,6 +76,10 @@ public:
         RefreshRatesRole,
         // offeredScales() of the chosen size
         ScalesRole,
+        MakeRole,
+        ModelRole,
+        // The diagonal in inches from its physical size (0 unknown)
+        DiagonalRole,
     };
     Q_ENUM(Role)
 
@@ -91,6 +97,7 @@ public:
     QString error() const { return m_error; }
     int primaryRow() const;
     QRect bounds() const;
+    int revision() const { return m_revision; }
 
     // The screens as they are now (drops every change)
     Q_INVOKABLE void reset();
@@ -107,7 +114,8 @@ public:
     // Hands the layout to the service; then confirming
     Q_INVOKABLE void apply();
     Q_INVOKABLE void keep();
-    Q_INVOKABLE void revert();
+    // Not revert(): QAbstractItemModel has a slot of that name views may call
+    Q_INVOKABLE void restore();
 
     // The layout as edited (tests)
     LayoutInfo layout() const { return m_layout; }
@@ -121,6 +129,7 @@ Q_SIGNALS:
     void errorChanged();
     void primaryRowChanged();
     void boundsChanged();
+    void revisionChanged();
 
 private:
     const OutputInfo *output(int row) const;
@@ -143,6 +152,8 @@ private:
     int m_secondsLeft = 0;
     QString m_error;
     QTimer m_countdown;
+    int m_revision = 0;
+    void bump();
 };
 
 } // namespace MaiaDisplays
