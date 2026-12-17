@@ -233,6 +233,46 @@ SettingsPage {
         }
     }
 
+    // --- Every screen, those that are off too (the drawing has only those that are on): the way
+    // back to a screen turned off, as in GNOME ---
+
+    SettingsGroup {
+        visible: Displays.canConfigure && page.several
+        Layout.fillWidth: true
+        title: qsTr("Displays")
+
+        Repeater {
+            model: layout.count
+
+            delegate: SettingsCard {
+                id: row
+
+                required property int index
+                readonly property bool on: page.at(index, DisplayLayout.EnabledRole) === true
+                readonly property bool chosen: page.selected === index
+
+                objectName: "display" + index
+                Layout.fillWidth: true
+                clickable: true
+                chevron: false
+                iconName: "preferences-desktop-display-randr-symbolic"
+                title: (index + 1) + "  " + page.nameOf(index)
+                description: Texts.status(on, page.at(index, DisplayLayout.PrimaryRole) === true,
+                                          page.at(index, DisplayLayout.WidthRole) || 0, page.at(index, DisplayLayout.HeightRole) || 0,
+                                          page.at(index, DisplayLayout.RefreshRole) || 0)
+                Accessible.name: page.nameOf(index)
+                onClicked: page.selected = index
+
+                LIcon {
+                    iconName: "checkmark-symbolic"
+                    size: 16
+                    tint: Theme.accent
+                    opacity: row.chosen ? 1 : 0
+                }
+            }
+        }
+    }
+
     // --- The chosen screen ---
 
     SettingsGroup {
@@ -432,7 +472,8 @@ SettingsPage {
     }
 
     // --- Testing: maia-settings --page displays --action end (scrolled to the end), --action
-    // builtin (the built-in display chosen), --action confirm (its scale changed and applied) ---
+    // builtin (the built-in display chosen), --action confirm (its scale changed and applied),
+    // --action off (the built-in display turned off, not applied) ---
 
     Timer {
         running: SettingsApp.testAction.length > 0 && layout.count > 0
@@ -446,6 +487,9 @@ SettingsPage {
             } else if (action === "builtin" && builtIn !== undefined) {
                 page.selected = builtIn
                 page.contentItem.contentY = Math.max(0, page.contentItem.contentHeight - page.height)
+            } else if (action === "off" && builtIn !== undefined) {
+                layout.setEnabled(builtIn, false)
+                page.selected = builtIn
             } else if (action === "confirm" && builtIn !== undefined) {
                 layout.setScale(builtIn, 1.25)
                 layout.apply()

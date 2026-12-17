@@ -6,7 +6,8 @@ import Maia.Displays
 // The Displays page against the real displays service on its fake backend (with-displays-service.sh:
 // the 27" monitor at 0,0 at 125 %, primary; the laptop's panel to its right at 100 %). What a user
 // does: a display chosen on the drawing, a display dragged to the other side, a scale applied then
-// reverted (by the button and by Escape), a new arrangement applied and kept.
+// reverted (by the button and by Escape), a new arrangement applied and kept, a display turned off
+// and found again in the list of displays to turn it on.
 Item {
     id: root
 
@@ -79,6 +80,18 @@ Item {
             return undefined
         }
 
+        // Scrolled into sight first, as a user would (the page is taller than the window)
+        function _click(page, item) {
+            // Laid out first: a row that just appeared (Apply) has its place after the next polish
+            waitForRendering(page)
+            const flick = page.contentItem
+            const y = item.mapToItem(flick.contentItem, 0, 0).y
+            if (y < flick.contentY || y + item.height > flick.contentY + flick.height)
+                flick.contentY = Math.max(0, Math.min(y - 40, flick.contentHeight - flick.height))
+            waitForRendering(page)
+            mouseClick(item)
+        }
+
         function _button(dialog, text) {
             return findAll(dialog, o => o.text === text && o.clicked !== undefined)[0]
         }
@@ -102,7 +115,7 @@ Item {
 
         function test_2_a_display_chosen() {
             const { page, layout } = _open()
-            mouseClick(find(page, "tile" + _row(layout, true)))
+            _click(page, find(page, "tile" + _row(layout, true)))
             compare(find(page, "selectedGroup").title, "Built-in display")
             // A 1080p panel: 100 % to 175 %
             tryVerify(() => find(page, "scale175") !== undefined)
@@ -126,7 +139,7 @@ Item {
             compare(find(page, "selectedGroup").title, "Built-in display")
             tryVerify(() => laptop.x < monitor.x, 2000)
             verify(find(page, "applyRow").visible)
-            mouseClick(find(page, "resetButton"))
+            _click(page, find(page, "resetButton"))
             verify(!layout.dirty)
             compare(_value(layout, laptopRow, DisplayLayout.XRole), 3072)
             verify(!find(page, "applyRow").visible)
@@ -135,13 +148,13 @@ Item {
         function test_4_applied_then_reverted() {
             const { page, layout } = _open()
             const laptopRow = _row(layout, true)
-            mouseClick(find(page, "tile" + laptopRow))
+            _click(page, find(page, "tile" + laptopRow))
             tryVerify(() => find(page, "scale150") !== undefined)
             // Its buttons laid out
             waitForRendering(page)
-            mouseClick(find(page, "scale150"))
+            _click(page, find(page, "scale150"))
             verify(layout.dirty)
-            mouseClick(find(page, "applyButton"))
+            _click(page, find(page, "applyButton"))
             const dialog = find(page, "keepDialog")
             tryVerify(() => dialog.opened, 5000)
             verify(layout.confirming)
@@ -156,8 +169,8 @@ Item {
             verify(!layout.dirty)
 
             // Escape is a revert as well
-            mouseClick(find(page, "scale125"))
-            mouseClick(find(page, "applyButton"))
+            _click(page, find(page, "scale125"))
+            _click(page, find(page, "applyButton"))
             tryVerify(() => dialog.opened, 5000)
             keyClick(Qt.Key_Escape)
             tryVerify(() => !dialog.visible, 5000)
@@ -173,7 +186,7 @@ Item {
             const monitor = find(page, "tile" + _row(layout, false))
             mouseDrag(laptop, laptop.width / 2, laptop.height / 2, -(monitor.width + laptop.width / 2), 10)
             tryVerify(() => layout.dirty, 2000)
-            mouseClick(find(page, "applyButton"))
+            _click(page, find(page, "applyButton"))
             const dialog = find(page, "keepDialog")
             tryVerify(() => dialog.opened, 5000)
             mouseClick(_button(dialog, "Keep Changes"))
@@ -186,6 +199,51 @@ Item {
             compare(_value(layout, 0, DisplayLayout.XRole), 0)
             compare(_value(layout, 1, DisplayLayout.XRole), 1920)
             compare(find(page, "tile0").width < find(page, "tile1").width, true)
+        }
+
+        function test_6_turned_off_and_on_again() {
+            let { page, layout } = _open()
+            const laptopId = _value(layout, _row(layout, true), DisplayLayout.IdRole)
+            // Off: the switch of the built-in display, applied and kept
+            _click(page, find(page, "display" + _row(layout, true)))
+            compare(find(page, "selectedGroup").title, "Built-in display")
+            _click(page, find(page, "enabledSwitch"))
+            _click(page, find(page, "applyButton"))
+            let dialog = find(page, "keepDialog")
+            tryVerify(() => dialog.opened, 5000)
+            mouseClick(_button(dialog, "Keep Changes"))
+            tryVerify(() => !dialog.visible, 5000)
+            tryVerify(() => !layout.dirty, 5000)
+
+            // The page opened again: the display is not drawn, but it is in the list, "Off"
+            ;({ page, layout } = _open())
+            const laptopRow = _row(layout, true)
+            verify(!_value(layout, laptopRow, DisplayLayout.EnabledRole))
+            verify(!find(page, "tile" + laptopRow).visible)
+            const entry = find(page, "display" + laptopRow)
+            verify(entry.visible)
+            compare(entry.description, "Off")
+            // Chosen from the list and turned on again
+            _click(page, entry)
+            compare(find(page, "selectedGroup").title, "Built-in display")
+            verify(find(page, "enabledSwitch").visible && !find(page, "enabledSwitch").checked)
+            _click(page, find(page, "enabledSwitch"))
+            tryVerify(() => find(page, "tile" + laptopRow).visible)
+            _click(page, find(page, "applyButton"))
+            dialog = find(page, "keepDialog")
+            tryVerify(() => dialog.opened, 5000)
+            mouseClick(_button(dialog, "Keep Changes"))
+            tryVerify(() => !dialog.visible, 5000)
+            // The service has it on
+            tryVerify(() => {
+                const outputs = Displays.outputs
+                for (let row = 0; row < outputs.rowCount(); ++row) {
+                    const index = outputs.index(row, 0)
+                    if (outputs.data(index, OutputsModel.IdRole) === laptopId)
+                        return outputs.data(index, OutputsModel.EnabledRole) === true
+                }
+                return false
+            }, 5000)
         }
     }
 }

@@ -337,6 +337,17 @@ async fn kwin_takes_the_layouts_and_remembers_them() {
                 let state = wait_for(&seen, "KWin's new primary screen", |s| s.primary == "Virtual-0").await;
                 assert!(state.screens.iter().any(|m| m.name == "Virtual-1" && m.x == 0 && m.scale == 1.5));
 
+                // The second screen turned off, then on again (KWin keeps it listed while off)
+                let (error, message) = apply(&client, "Virtual-0", &[("Virtual-1", false, 1920, 1080, 0, 0, 1.5), ("Virtual-0", true, 1920, 1080, 0, 0, 1.0)], false).await;
+                assert_eq!(error, d::ErrorCode::None, "{message}");
+                wait_for(&seen, "KWin with the second screen off", |s| s.screens.iter().any(|m| m.name == "Virtual-1" && !m.enabled)).await;
+                let (error, message) = apply(&client, "Virtual-0", &[("Virtual-1", true, 1920, 1080, 0, 0, 1.5), ("Virtual-0", true, 1920, 1080, 1280, 0, 1.0)], false).await;
+                assert_eq!(error, d::ErrorCode::None, "{message}");
+                wait_for(&seen, "KWin with the second screen on again", |s| {
+                    s.screens.iter().any(|m| m.name == "Virtual-1" && m.enabled && m.x == 0 && m.scale == 1.5)
+                })
+                .await;
+
                 // A mode the screen does not have: refused before KWin sees it
                 let (error, _) = apply(&client, "Virtual-0", &[("Virtual-1", true, 1920, 1080, 0, 0, 1.5), ("Virtual-0", true, 1280, 720, 1280, 0, 1.0)], false).await;
                 assert_eq!(error, d::ErrorCode::InvalidArgument);
@@ -430,6 +441,17 @@ async fn wayfire_takes_the_layouts() {
             })
             .await;
             assert_eq!(state.primary, small);
+
+            // The big one turned off, then on again (still listed while off: the way back to it)
+            let (error, message) = apply(&client, &small, &[(&small, true, 1920, 1080, 0, 0, 1.5), (&big, false, 2560, 1440, 0, 720, 1.0)], false).await;
+            assert_eq!(error, d::ErrorCode::None, "{message}");
+            wait_for(&seen, "Wayfire with the big screen off", |s| s.screens.iter().any(|m| m.id == big && !m.enabled)).await;
+            let (error, message) = apply(&client, &small, &[(&small, true, 1920, 1080, 0, 0, 1.5), (&big, true, 2560, 1440, 0, 720, 1.0)], false).await;
+            assert_eq!(error, d::ErrorCode::None, "{message}");
+            wait_for(&seen, "Wayfire with the big screen on again", |s| {
+                s.screens.iter().any(|m| m.id == big && m.enabled && m.y == 720 && m.width == 2560)
+            })
+            .await;
         })
         .await;
     let _ = std::fs::remove_dir_all(&dir);

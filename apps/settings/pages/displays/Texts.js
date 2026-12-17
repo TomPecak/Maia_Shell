@@ -39,6 +39,16 @@ function refresh(mHz) {
     return (mHz / 1000).toFixed(2) + " Hz"
 }
 
+// A row of the list of displays: "Primary · 3840 × 2160 · 60 Hz", "Off"
+function status(on, primary, width, height, mHz) {
+    if (!on)
+        return qsTr("Off")
+    const parts = [width + " × " + height, Math.round(mHz / 1000) + " Hz"]
+    if (primary)
+        parts.unshift(qsTr("Primary"))
+    return parts.join(" · ")
+}
+
 // 1.25: "125 %"
 function scale(value) {
     return Math.round(value * 100) + " %"
