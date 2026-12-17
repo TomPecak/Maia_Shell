@@ -12,3 +12,4 @@ maia_add_cargo_executable(maia-displays-service
     ENVIRONMENT ${capnp_environment}
     DEPENDS ${capnp_depends}
 )
+add_subdirectory(qml)
