@@ -67,15 +67,16 @@ command = ["kwin_wayland", "--width", "${MAIA_NESTED_WIDTH:-1280}", "--height", 
 ready = "argument"
 environment = { KWIN_WAYLAND_NO_PERMISSION_CHECKS = "1" }
 
-# The screens before anything is drawn: a set of screens seen before gets its remembered layout,
-# a new one the default (the primary screen at 0,0, where the shell's windows land). Under KWin the
-# screens are KDE's (KScreen)
+# The screens before anything is drawn: under Wayfire a set of screens seen before gets its
+# remembered layout, a new one the default (the primary screen at 0,0, where the shell's windows
+# land); KWin remembers its layouts itself, the service only shows and changes them (KDE's output
+# protocols, not restricted by KWin)
 [[process]]
 name = "maia-displays-service"
 kind = "maia-service"
 command = ["${MAIA_DISPLAYS_SERVICE:-${MAIA_PREFIX}/libexec/maia-displays-service}"]
 restart = "always"
-compositors = ["wayfire"]
+compositors = ["wayfire", "kwin", "kwin-nested"]
 
 # The notification server (org.freedesktop.Notifications), first of all: KDE's services and
 # applications send notifications as soon as they start (a call before it waits on the bus, which

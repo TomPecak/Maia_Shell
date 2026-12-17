@@ -2,8 +2,11 @@
 //!
 //! - With the fake backend (a laptop and a monitor): the state, a layout applied and remembered
 //!   across a restart, a wrong layout refused.
-//! - With a real compositor: Wayfire headless with two screens (skipped without wayfire); the
-//!   compositor itself takes the default layout, then the user's, through wlr-output-management.
+//! - With the fake backend playing KWin: nothing stored, the primary screen through the compositor.
+//! - With real compositors (each skipped when missing): Wayfire headless with two screens takes the
+//!   default layout, then the user's, through wlr-output-management; KWin's virtual backend with
+//!   two screens takes the user's layout through KDE's protocols, and remembers it itself across a
+//!   restart.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -30,6 +33,7 @@ struct Screen {
 
 #[derive(Clone, Debug, Default)]
 struct Seen {
+    backend: String,
     available: bool,
     can_configure: bool,
     primary: String,
@@ -43,6 +47,7 @@ impl displays_listener::Server for Listener {
     async fn changed(self: Rc<Self>, params: displays_listener::ChangedParams, _: displays_listener::ChangedResults) -> Result<(), capnp::Error> {
         let s = params.get()?.get_state()?;
         let mut seen = Seen {
+            backend: s.get_backend()?.to_string()?,
             available: s.get_available(),
             can_configure: s.get_can_configure(),
             primary: s.get_primary()?.to_string()?,
@@ -218,6 +223,140 @@ async fn fake_machine_default_apply_and_remember() {
             let response = request.send().promise.await.unwrap();
             assert_eq!(response.get().unwrap().get_result().unwrap().get_error().unwrap(), d::ErrorCode::None);
             wait_for(&seen, "the new primary screen", |s| s.primary == MONITOR).await;
+        })
+        .await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+async fn set_primary(client: &displays_service::Client, id: &str) -> d::ErrorCode {
+    let mut request = client.set_primary_request();
+    request.get().set_id(id);
+    let response = request.send().promise.await.unwrap();
+    response.get().unwrap().get_result().unwrap().get_error().unwrap()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_compositor_that_remembers_is_left_to_do_so() {
+    let dir = temp_dir("fake-kde");
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let _service = start_service(&dir, &[("MAIA_DISPLAYS_BACKEND", "fake-kde")]);
+            let client = connect(&dir).await;
+            let (seen, _subscription) = watch(&client).await;
+            // As the compositor has them: no default applied, its primary screen (the laptop)
+            let state = wait_for(&seen, "the screens as they are", |s| s.screens.len() == 2).await;
+            assert_eq!(state.backend, "fake-kde");
+            assert_eq!(state.primary, LAPTOP);
+            assert!(state.remembered);
+            assert_eq!(state.screens.iter().find(|m| m.id == MONITOR).unwrap().x, 1920);
+
+            // The primary screen goes through the compositor
+            assert_eq!(set_primary(&client, MONITOR).await, d::ErrorCode::None);
+            wait_for(&seen, "the compositor's new primary screen", |s| s.primary == MONITOR).await;
+            let (error, message) = apply(&client, LAPTOP, &[(LAPTOP, true, 1920, 1080, 0, 0, 1.25), (MONITOR, true, 3840, 2160, 1536, 0, 1.5)], false).await;
+            assert_eq!(error, d::ErrorCode::None, "{message}");
+            wait_for(&seen, "the layout taken", |s| s.primary == LAPTOP && s.screens.iter().any(|m| m.id == LAPTOP && m.scale == 1.25)).await;
+            // Nothing stored by the service
+            assert!(!dir.join("maia-displays-service.json").exists());
+        })
+        .await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// KWin's virtual backend with two 1920x1080 screens (Virtual-0, Virtual-1), its settings in
+/// `dir`/config; None without kwin_wayland. Without a session bus of its own: nothing of the user's.
+fn start_kwin(dir: &Path) -> Option<(Killed, String)> {
+    if Command::new("kwin_wayland").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_err() {
+        eprintln!("no kwin_wayland: the KWin test is skipped");
+        return None;
+    }
+    let runtime = dir.join("run");
+    std::fs::create_dir_all(&runtime).unwrap();
+    std::fs::create_dir_all(dir.join("config")).unwrap();
+    let display = "wayland-mds".to_string();
+    let _ = std::fs::remove_file(runtime.join(&display));
+    let child = Command::new("kwin_wayland")
+        .args(["--virtual", "--no-lockscreen", "--no-global-shortcuts", "--no-kactivities"])
+        .args(["--socket", &display, "--width", "1920", "--height", "1080", "--output-count", "2"])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", dir)
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("KWIN_COMPOSE", "Q")
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let child = Killed(child);
+    for _ in 0..200 {
+        if runtime.join(&display).exists() {
+            return Some((child, display));
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    None
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn kwin_takes_the_layouts_and_remembers_them() {
+    let dir = temp_dir("kwin");
+    let Some((kwin, display)) = start_kwin(&dir) else { return };
+    let runtime = dir.join("run").to_string_lossy().to_string();
+    let envs = [("XDG_RUNTIME_DIR", runtime.as_str()), ("WAYLAND_DISPLAY", display.as_str())];
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            {
+                // "auto": KWin's protocols
+                let _service = start_service(&dir, &envs);
+                let client = connect(&dir).await;
+                let (seen, _subscription) = watch(&client).await;
+                let state = wait_for(&seen, "KWin's screens", |s| s.screens.len() == 2).await;
+                assert_eq!(state.backend, "kde");
+                assert!(state.can_configure && state.remembered);
+                // KWin's order: the first screen primary
+                assert_eq!(state.primary, "Virtual-0");
+                assert!(state.screens.iter().all(|m| m.width == 1920 && m.height == 1080 && m.enabled));
+
+                // The user's layout: the second screen on the left at 150 % and primary
+                let (error, message) = apply(&client, "Virtual-1", &[("Virtual-1", true, 1920, 1080, 0, 0, 1.5), ("Virtual-0", true, 1920, 1080, 1280, 0, 1.0)], false).await;
+                assert_eq!(error, d::ErrorCode::None, "{message}");
+                wait_for(&seen, "KWin with the user's layout", |s| {
+                    s.primary == "Virtual-1"
+                        && s.screens.iter().any(|m| m.name == "Virtual-1" && m.x == 0 && m.scale == 1.5)
+                        && s.screens.iter().any(|m| m.name == "Virtual-0" && m.x == 1280)
+                })
+                .await;
+
+                // The primary screen alone: KWin's order changes, the layout does not
+                assert_eq!(set_primary(&client, "Virtual-0").await, d::ErrorCode::None);
+                let state = wait_for(&seen, "KWin's new primary screen", |s| s.primary == "Virtual-0").await;
+                assert!(state.screens.iter().any(|m| m.name == "Virtual-1" && m.x == 0 && m.scale == 1.5));
+
+                // A mode the screen does not have: refused before KWin sees it
+                let (error, _) = apply(&client, "Virtual-0", &[("Virtual-1", true, 1920, 1080, 0, 0, 1.5), ("Virtual-0", true, 1280, 720, 1280, 0, 1.0)], false).await;
+                assert_eq!(error, d::ErrorCode::InvalidArgument);
+            }
+            // KWin remembers, not the service
+            assert!(!dir.join("maia-displays-service.json").exists());
+            let config = std::fs::read_to_string(dir.join("config/kwinoutputconfig.json")).unwrap_or_default();
+            assert!(config.contains("1.5"), "kwinoutputconfig.json: {config}");
+
+            // KWin started again: the same layout and primary screen, from its own settings
+            drop(kwin);
+            let Some((_kwin, display)) = start_kwin(&dir) else { panic!("KWin did not start again") };
+            let envs = [("XDG_RUNTIME_DIR", runtime.as_str()), ("WAYLAND_DISPLAY", display.as_str())];
+            let _service = start_service(&dir, &envs);
+            let client = connect(&dir).await;
+            let (seen, _subscription) = watch(&client).await;
+            wait_for(&seen, "KWin's remembered layout", |s| {
+                s.primary == "Virtual-0" && s.screens.iter().any(|m| m.name == "Virtual-1" && m.x == 0 && m.scale == 1.5)
+            })
+            .await;
         })
         .await;
     let _ = std::fs::remove_dir_all(&dir);

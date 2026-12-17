@@ -11,8 +11,9 @@
 #   $XDG_RUNTIME_DIR/maia/displays-$WAYLAND_DISPLAY.sock
 #
 # The compositor does the work: under wlroots compositors (Wayfire) the service talks
-# wlr-output-management-unstable-v1. Under KWin the screens are KDE's (KScreen): the service has
-# nothing to configure there (State.canConfigure is false).
+# wlr-output-management-unstable-v1; under KWin KDE's output protocols. KWin remembers the layouts
+# per set and the primary screen itself: there the service imposes no default and stores nothing,
+# it shows the screens as KWin has them and hands it what a client applies.
 #
 # Rules:
 # - A screen is identified by `id`: its make, model and serial number from EDID, and its connector
@@ -31,7 +32,7 @@ enum ErrorCode {
   none @0;
   notFound @1;            # no such screen (any more)
   invalidArgument @2;     # e.g. no screen enabled, a mode the screen does not have, a scale <= 0
-  notSupported @3;        # the compositor does not let the service configure the screens (KWin)
+  notSupported @3;        # the compositor does not let the service configure the screens
   unavailable @4;         # the compositor connection is gone
   failed @5;              # the compositor refused the layout; message has its words (for logs)
   cancelled @6;           # the screens changed meanwhile (a monitor came or went): ask again
@@ -97,11 +98,12 @@ struct Layout {
 
 struct State {
   available @0 :Bool;     # the compositor connection works
-  backend @1 :Text;       # "wlr", "kwin" (read only), "fake"
+  backend @1 :Text;       # "wlr", "kde" (KWin), "fake", "fake-kde", "none" (nothing to configure)
   canConfigure @2 :Bool;  # apply() and setPrimary() work
   outputs @3 :List(Output);   # the connected screens, ordered by position (left to right)
   primary @4 :Text;       # the primary screen's id ("" when none is connected)
-  remembered @5 :Bool;    # the current set has a layout the user chose (not the default)
+  remembered @5 :Bool;    # the current set has a layout the user chose (not the default); always
+                          # under KWin, which keeps its layouts itself
 }
 
 interface DisplaysListener {

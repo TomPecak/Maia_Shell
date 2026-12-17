@@ -40,8 +40,8 @@ impl Hub {
     pub async fn run(hub: HubRef, mut events: mpsc::UnboundedReceiver<BackendEvent>) {
         while let Some(event) = events.recv().await {
             match event {
-                BackendEvent::Outputs(outputs) => {
-                    let to_apply = hub.borrow_mut().displays.outputs_changed(outputs);
+                BackendEvent::Outputs { outputs, primary } => {
+                    let to_apply = hub.borrow_mut().displays.outputs_changed(outputs, primary);
                     if let Some(layout) = to_apply {
                         Self::send_apply(&hub, layout);
                     }
@@ -65,6 +65,18 @@ impl Hub {
                 Ok(other) => eprintln!("maia-displays-service: the layout of the screens was not applied: {other:?}"),
             }
         });
+    }
+
+    /// A layout a client chose, to the compositor; taken, it is the set's from now on
+    async fn apply_chosen(hub: &HubRef, layout: Layout, test_only: bool) -> Applied {
+        let (reply, answer) = oneshot::channel();
+        let sent = hub.borrow().commands.send(Command::Apply { layout: layout.clone(), test_only, reply });
+        let applied = if sent.is_ok() { answer.await.unwrap_or(Applied::Unavailable) } else { Applied::Unavailable };
+        if applied == Applied::Done && !test_only {
+            hub.borrow_mut().displays.applied(layout);
+            Self::notify(hub);
+        }
+        applied
     }
 
     fn notify(hub: &HubRef) {
@@ -180,6 +192,15 @@ fn read_layout(r: d::layout::Reader) -> Result<Layout, capnp::Error> {
     Ok(layout)
 }
 
+fn result_of(applied: Applied) -> (d::ErrorCode, String) {
+    match applied {
+        Applied::Done => (d::ErrorCode::None, String::new()),
+        Applied::Failed(message) => (d::ErrorCode::Failed, message),
+        Applied::Cancelled => (d::ErrorCode::Cancelled, "the screens changed meanwhile".into()),
+        Applied::Unavailable => (d::ErrorCode::Unavailable, "the compositor connection is gone".into()),
+    }
+}
+
 fn set_result(mut b: d::result::Builder, error: d::ErrorCode, message: &str) {
     b.set_error(error);
     b.set_message(message);
@@ -244,21 +265,7 @@ impl displays_service::Server for DisplaysService {
                 return Ok(());
             }
         };
-        let (reply, answer) = oneshot::channel();
-        let sent = self.hub.borrow().commands.send(Command::Apply { layout: layout.clone(), test_only, reply });
-        let applied = if sent.is_ok() { answer.await.unwrap_or(Applied::Unavailable) } else { Applied::Unavailable };
-        let (code, message) = match applied {
-            Applied::Done => {
-                if !test_only {
-                    self.hub.borrow_mut().displays.applied(layout);
-                    Hub::notify(&self.hub);
-                }
-                (d::ErrorCode::None, String::new())
-            }
-            Applied::Failed(message) => (d::ErrorCode::Failed, message),
-            Applied::Cancelled => (d::ErrorCode::Cancelled, "the screens changed meanwhile".into()),
-            Applied::Unavailable => (d::ErrorCode::Unavailable, "the compositor connection is gone".into()),
-        };
+        let (code, message) = result_of(Hub::apply_chosen(&self.hub, layout, test_only).await);
         set_result(results.get().init_result(), code, &message);
         Ok(())
     }
@@ -270,9 +277,14 @@ impl displays_service::Server for DisplaysService {
             if hub.state().can_configure { hub.displays.set_primary(&id) } else { Err("not here".into()) }
         };
         match outcome {
-            Ok(()) => {
+            Ok(None) => {
                 Hub::notify(&self.hub);
                 set_result(results.get().init_result(), d::ErrorCode::None, "");
+            }
+            // The compositor keeps the order of the screens (KWin)
+            Ok(Some(layout)) => {
+                let (code, message) = result_of(Hub::apply_chosen(&self.hub, layout, false).await);
+                set_result(results.get().init_result(), code, &message);
             }
             Err(message) => {
                 let code = if self.hub.borrow().state().can_configure { d::ErrorCode::NotFound } else { d::ErrorCode::NotSupported };

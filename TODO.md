@@ -421,7 +421,8 @@ for a dense monitor.
 - `maia-displays-service` (Rust): knows the set of connected screens by their EDID (make, model,
   serial), remembers a layout per set (positions, modes, scales, the primary screen) in
   `maia-displays-service.json`, applies it: under Wayfire through `wlr-output-management-unstable-v1`;
-  under KWin it reads the KDE layout and leaves applying it to KScreen. A set seen for the first time
+  under KWin through KDE's output protocols, KWin remembering the layouts itself (done on branch
+  `maia/displays`: the service, Maia.Displays, the Settings page). A set seen for the first time
   gets sensible defaults: an external monitor is the primary screen, the scale from the physical
   size (about 110 logical dpi), the others beside it.
 - `Maia.Displays` (C++): the screens, the primary one, their changes (a `watch`), for the shells and

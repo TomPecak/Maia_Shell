@@ -5,9 +5,10 @@
 //!
 //! Socket: $MAIA_DISPLAYS_SOCKET, or $XDG_RUNTIME_DIR/maia/displays-$WAYLAND_DISPLAY.sock
 //! Settings: $MAIA_DISPLAYS_SETTINGS, or $MAIA_CONFIG_DIR/maia-displays-service.json
-//! Backend: $MAIA_DISPLAYS_BACKEND = "wlr" (default; wlr-output-management) or "fake" (a simulated
-//! laptop with a monitor). A compositor without the protocol (KWin) leaves the service running with
-//! nothing to configure: its screens are KDE's.
+//! Backend: $MAIA_DISPLAYS_BACKEND = "auto" (default: KWin's protocols, else wlroots'), "kde",
+//! "wlr", "fake" (a simulated laptop with a monitor, as a wlroots compositor) or "fake-kde" (the
+//! same as KWin). A compositor with neither protocol leaves the service running with nothing to
+//! configure.
 
 #![forbid(unsafe_code)]
 
@@ -17,7 +18,8 @@ use std::path::PathBuf;
 use maia_displays::displays::Displays;
 use maia_displays::rpc::{DisplaysService, Hub};
 use maia_displays::store::{self, Store};
-use maia_displays::{fake, wlr};
+use maia_displays::backend::{BackendEvent, BackendInfo, Command};
+use maia_displays::{fake, kde, wlr};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 
@@ -57,10 +59,43 @@ fn main() -> std::process::ExitCode {
     }
 }
 
+type BackendTask = std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>;
+
+/// The backend asked for ("auto": the compositor's own); without one, nothing to configure
+fn start_backend(
+    backend: &str,
+    events: mpsc::UnboundedSender<BackendEvent>,
+    commands: mpsc::UnboundedReceiver<Command>,
+) -> (BackendInfo, BackendTask) {
+    match backend {
+        fake::NAME | fake::NAME_KDE => {
+            let remembers = backend == fake::NAME_KDE;
+            return (fake::info(remembers), Box::pin(fake::run(remembers, events, commands)));
+        }
+        _ => {}
+    }
+    let mut errors = Vec::new();
+    if backend == kde::NAME || backend == "auto" {
+        match kde::connect() {
+            Ok(session) => return (kde::info(), Box::pin(kde::run(session, events, commands))),
+            Err(error) => errors.push(error.to_string()),
+        }
+    }
+    if backend == wlr::NAME || backend == "auto" {
+        match wlr::connect() {
+            Ok(session) => return (wlr::info(), Box::pin(wlr::run(session, events, commands))),
+            Err(error) => errors.push(error.to_string()),
+        }
+    }
+    eprintln!("maia-displays-service: {}; the screens are configured by the compositor's own tools", errors.join("; "));
+    (BackendInfo::none(), Box::pin(std::future::pending()))
+}
+
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let backend = std::env::var("MAIA_DISPLAYS_BACKEND").unwrap_or_else(|_| wlr::NAME.into());
-    if backend != wlr::NAME && backend != fake::NAME {
-        return Err(format!("unknown backend \"{backend}\" ({} or {})", wlr::NAME, fake::NAME).into());
+    let backend = std::env::var("MAIA_DISPLAYS_BACKEND").unwrap_or_else(|_| "auto".into());
+    let known = ["auto", kde::NAME, wlr::NAME, fake::NAME, fake::NAME_KDE];
+    if !known.contains(&backend.as_str()) {
+        return Err(format!("unknown backend \"{backend}\" ({})", known.join(", ")).into());
     }
     let path = socket_path();
     let listener = bind(&path)?;
@@ -73,21 +108,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let (event_sender, events) = mpsc::unbounded_channel();
             let (command_sender, commands) = mpsc::unbounded_channel();
 
-            // The backend: the compositor's protocol, or the fake machine; without the protocol
-            // (KWin) nothing to configure
-            let (info, backend_task): (_, std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>) = if backend == fake::NAME {
-                (fake::info(), Box::pin(fake::run(event_sender, commands)))
-            } else {
-                match wlr::connect() {
-                    Ok(session) => (wlr::info(), Box::pin(wlr::run(session, event_sender, commands))),
-                    Err(error) => {
-                        eprintln!("maia-displays-service: {error}; the screens are configured by the compositor's own tools");
-                        drop(event_sender);
-                        (maia_displays::backend::BackendInfo { name: "none".into(), can_configure: false }, Box::pin(std::future::pending()))
-                    }
-                }
-            };
-            let hub = Hub::new(Displays::new(&info.name, info.can_configure, store), command_sender);
+            let (info, backend_task) = start_backend(&backend, event_sender, commands);
+            // KWin remembers the layouts itself: no file of ours
+            let store = if info.compositor_remembers { Store::in_memory() } else { store };
+            let hub = Hub::new(Displays::new(&info, store), command_sender);
             let service = DisplaysService::client(hub.clone());
             tokio::task::spawn_local(Hub::run(hub, events));
 

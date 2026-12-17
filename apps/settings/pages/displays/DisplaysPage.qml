@@ -55,8 +55,8 @@ SettingsPage {
         visible: Displays.connected && !Displays.canConfigure
         Layout.fillWidth: true
         severity: "info"
-        title: qsTr("Displays are arranged by KDE in this session")
-        message: qsTr("Under KWin, use the Display Configuration of KDE's System Settings.")
+        title: qsTr("The displays cannot be changed in this session")
+        message: qsTr("The compositor does not let other programs arrange its displays.")
     }
 
     InfoBar {

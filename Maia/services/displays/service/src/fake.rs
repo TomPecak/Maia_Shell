@@ -1,6 +1,7 @@
-//! A simulated machine for tests and interface work (MAIA_DISPLAYS_BACKEND=fake): no compositor,
-//! the screens of $MAIA_DISPLAYS_FAKE ("laptop", "monitor", "laptop+monitor"; the default) as a
-//! wlroots compositor would report them, and every layout taken as it is.
+//! A simulated machine for tests and interface work: no compositor, the screens of
+//! $MAIA_DISPLAYS_FAKE ("laptop", "monitor", "laptop+monitor"; the default), every layout taken as
+//! it is. MAIA_DISPLAYS_BACKEND=fake plays a wlroots compositor; fake-kde plays KWin: it remembers
+//! the layouts itself and keeps the primary screen (the first in its order).
 
 use tokio::sync::mpsc;
 
@@ -8,9 +9,11 @@ use crate::backend::{Applied, BackendEvent, BackendInfo, Command};
 use crate::model::{Mode, Output};
 
 pub const NAME: &str = "fake";
+pub const NAME_KDE: &str = "fake-kde";
 
-pub fn info() -> BackendInfo {
-    BackendInfo { name: NAME.into(), can_configure: true }
+/// `remembers`: as KWin
+pub fn info(remembers: bool) -> BackendInfo {
+    BackendInfo { name: if remembers { NAME_KDE } else { NAME }.into(), can_configure: true, compositor_remembers: remembers }
 }
 
 fn mode(width: u32, height: u32, refresh: u32, preferred: bool) -> Mode {
@@ -48,10 +51,12 @@ pub fn outputs_from(spec: &str) -> Vec<Output> {
         .collect()
 }
 
-pub async fn run(events: mpsc::UnboundedSender<BackendEvent>, mut commands: mpsc::UnboundedReceiver<Command>) {
+pub async fn run(remembers: bool, events: mpsc::UnboundedSender<BackendEvent>, mut commands: mpsc::UnboundedReceiver<Command>) {
     let spec = std::env::var("MAIA_DISPLAYS_FAKE").unwrap_or_else(|_| "laptop+monitor".into());
     let mut outputs = outputs_from(&spec);
-    if events.send(BackendEvent::Outputs(outputs.clone())).is_err() {
+    // As KWin: the built-in screen first in its order until told otherwise
+    let mut primary = remembers.then(|| outputs.iter().find(|o| o.built_in).or(outputs.first()).map(|o| o.id.clone())).flatten();
+    if events.send(BackendEvent::Outputs { outputs: outputs.clone(), primary: primary.clone() }).is_err() {
         return;
     }
     while let Some(command) = commands.recv().await {
@@ -68,9 +73,12 @@ pub async fn run(events: mpsc::UnboundedSender<BackendEvent>, mut commands: mpsc
                             output.transform = c.transform;
                         }
                     }
+                    if remembers {
+                        primary = Some(layout.primary.clone());
+                    }
                 }
                 let _ = reply.send(Applied::Done);
-                if !test_only && events.send(BackendEvent::Outputs(outputs.clone())).is_err() {
+                if !test_only && events.send(BackendEvent::Outputs { outputs: outputs.clone(), primary: primary.clone() }).is_err() {
                     return;
                 }
             }

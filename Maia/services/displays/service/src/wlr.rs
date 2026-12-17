@@ -5,20 +5,14 @@
 //! changes with `done`; the backend then sends the screens whole. A layout becomes one
 //! configuration: every head enabled (with its mode, position, scale, transform) or disabled, then
 //! `test` or `apply`; the compositor answers succeeded, failed or cancelled (the screens changed
-//! meanwhile, the serial is old).
-//!
-//! The Wayland socket is watched by tokio through a descriptor of its own: a dup of the connection's
-//! socket made into a tokio UnixStream (only its readiness is used; wayland-client reads), so the
-//! backend shares the thread with Cap'n Proto without unsafe code (tokio's AsyncFd needs it).
+//! meanwhile, the serial is old). The service remembers the layouts and the primary screen: the
+//! protocol knows neither.
 
 use std::collections::HashMap;
 use std::error::Error;
-use std::io::ErrorKind;
 
-use tokio::io::Interest;
-use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot};
-use wayland_client::backend::{ObjectId, WaylandError};
+use wayland_client::backend::ObjectId;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_output, wl_registry};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, event_created_child};
@@ -33,23 +27,19 @@ use wayland_protocols_wlr::output_management::v1::client::{
 use crate::backend::{Applied, BackendEvent, BackendInfo, Command};
 use crate::layout::Layout;
 use crate::model::{Mode, Output, Transform};
+use crate::wayland::{self, Protocol};
 
 pub const NAME: &str = "wlr";
 
 pub fn info() -> BackendInfo {
-    BackendInfo { name: NAME.into(), can_configure: true }
+    BackendInfo { name: NAME.into(), can_configure: true, compositor_remembers: false }
 }
 
 /// make, model and serial_number come with version 2
 const MIN_VERSION: u32 = 2;
 const MAX_VERSION: u32 = 4;
 
-/// A connection to the compositor with the protocol, ready to run
-pub struct Session {
-    connection: Connection,
-    queue: wayland_client::EventQueue<State>,
-    state: State,
-}
+pub type Session = wayland::Session<State>;
 
 /// Connects; an error means there is no compositor or it does not offer the protocol (KWin)
 pub fn connect() -> Result<Session, Box<dyn Error>> {
@@ -63,72 +53,8 @@ pub fn connect() -> Result<Session, Box<dyn Error>> {
 }
 
 /// Runs until the connection ends or `events` is closed
-pub async fn run(mut session: Session, events: mpsc::UnboundedSender<BackendEvent>, mut commands: mpsc::UnboundedReceiver<Command>) {
-    let socket = session.connection.backend().poll_fd().try_clone_to_owned().and_then(|fd| {
-        let stream = std::os::unix::net::UnixStream::from(fd);
-        stream.set_nonblocking(true)?;
-        UnixStream::from_std(stream)
-    });
-    let socket = match socket {
-        Ok(socket) => socket,
-        Err(error) => {
-            eprintln!("maia-displays-service: watching the compositor connection: {error}");
-            return;
-        }
-    };
-    if let Err(error) = serve(&mut session, &socket, &events, &mut commands).await {
-        eprintln!("maia-displays-service: the compositor connection ended: {error}");
-    }
-    // The answers still waited for
-    for (_, reply) in session.state.pending.drain() {
-        let _ = reply.send(Applied::Unavailable);
-    }
-}
-
-async fn serve(
-    session: &mut Session,
-    socket: &UnixStream,
-    events: &mpsc::UnboundedSender<BackendEvent>,
-    commands: &mut mpsc::UnboundedReceiver<Command>,
-) -> Result<(), Box<dyn Error>> {
-    let qh = session.queue.handle();
-    loop {
-        session.queue.dispatch_pending(&mut session.state)?;
-        for event in session.state.events.drain(..) {
-            if events.send(event).is_err() {
-                return Ok(());
-            }
-        }
-        match session.connection.flush() {
-            Err(WaylandError::Io(error)) if error.kind() == ErrorKind::WouldBlock => {}
-            other => other?,
-        }
-        // Events already read but not dispatched yet: dispatch them first
-        let Some(guard) = session.queue.prepare_read() else { continue };
-        tokio::select! {
-            ready = socket.readable() => {
-                ready?;
-                // WouldBlock from the read clears tokio's readiness of the socket (try_io)
-                let read = socket.try_io(Interest::READABLE, || match guard.read() {
-                    Ok(count) => Ok(count),
-                    Err(WaylandError::Io(error)) => Err(error),
-                    Err(error) => Err(std::io::Error::other(error.to_string())),
-                });
-                match read {
-                    Ok(_) => {}
-                    Err(error) if error.kind() == ErrorKind::WouldBlock => {}
-                    Err(error) => return Err(error.into()),
-                }
-            }
-            command = commands.recv() => {
-                drop(guard);
-                match command {
-                    Some(command) => session.state.execute(command, &qh),
-                    None => return Ok(()),
-                }
-            }
-        }
-    }
+pub async fn run(session: Session, events: mpsc::UnboundedSender<BackendEvent>, commands: mpsc::UnboundedReceiver<Command>) {
+    wayland::run(session, events, commands).await
 }
 
 struct Head {
@@ -163,24 +89,9 @@ pub struct State {
     pending: HashMap<ObjectId, oneshot::Sender<Applied>>,
 }
 
-impl State {
-    fn outputs(&self) -> Vec<Output> {
-        self.heads
-            .iter()
-            .map(|(_, h)| {
-                let mut o = Output::new(&h.name, &h.make, &h.model, &h.serial);
-                o.description = h.description.clone();
-                o.physical_width = h.physical.0.max(0) as u32;
-                o.physical_height = h.physical.1.max(0) as u32;
-                o.modes = h.modes.iter().filter_map(|id| self.modes.get(id)).map(|m| m.mode.clone()).collect();
-                o.enabled = h.enabled;
-                o.current_mode = h.current_mode.as_ref().and_then(|c| h.modes.iter().position(|id| id == c));
-                (o.x, o.y) = h.position;
-                o.scale = h.scale;
-                o.transform = Transform::from_wayland(h.transform);
-                o
-            })
-            .collect()
+impl Protocol for State {
+    fn take_events(&mut self) -> Vec<BackendEvent> {
+        std::mem::take(&mut self.events)
     }
 
     fn execute(&mut self, command: Command, qh: &QueueHandle<State>) {
@@ -200,6 +111,33 @@ impl State {
                 self.pending.insert(configuration.id(), reply);
             }
         }
+    }
+
+    fn abandon(&mut self) {
+        for (_, reply) in self.pending.drain() {
+            let _ = reply.send(Applied::Unavailable);
+        }
+    }
+}
+
+impl State {
+    fn outputs(&self) -> Vec<Output> {
+        self.heads
+            .iter()
+            .map(|(_, h)| {
+                let mut o = Output::new(&h.name, &h.make, &h.model, &h.serial);
+                o.description = h.description.clone();
+                o.physical_width = h.physical.0.max(0) as u32;
+                o.physical_height = h.physical.1.max(0) as u32;
+                o.modes = h.modes.iter().filter_map(|id| self.modes.get(id)).map(|m| m.mode.clone()).collect();
+                o.enabled = h.enabled;
+                o.current_mode = h.current_mode.as_ref().and_then(|c| h.modes.iter().position(|id| id == c));
+                (o.x, o.y) = h.position;
+                o.scale = h.scale;
+                o.transform = Transform::from_wayland(h.transform);
+                o
+            })
+            .collect()
     }
 
     fn configure(&self, configuration: &ZwlrOutputConfigurationV1, layout: &Layout, qh: &QueueHandle<State>) {
@@ -270,7 +208,7 @@ impl Dispatch<ZwlrOutputManagerV1, ()> for State {
             zwlr_output_manager_v1::Event::Done { serial } => {
                 state.serial = Some(serial);
                 let outputs = state.outputs();
-                state.events.push(BackendEvent::Outputs(outputs));
+                state.events.push(BackendEvent::Outputs { outputs, primary: None });
             }
             zwlr_output_manager_v1::Event::Finished => {
                 state.manager = None;
