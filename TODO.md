@@ -437,3 +437,25 @@ Plugging the monitor in and out moves the shell to the right screen at once and 
 layout chosen for that set; a new set gets the defaults above; tests: the service's unit tests
 (EDID keys, defaults, the layout file), integration with headless Wayfire's outputs, a GUI test of
 a shell on two screens.
+
+## 11. Session service: no thread per child's output
+
+### Problem
+
+`maia-session-service` runs 23 threads (2026-12-17; the other services 1 to 3): its runtime has
+one (`new_current_thread`), but `forward()` in `Maia/services/session/service/src/procs.rs` starts
+two blocking threads for every process of the session, one for its stdout, one for its stderr
+("log wayfire", "log maia-files-", …), each copying lines to the log until the pipe closes. Ten
+processes, twenty threads, each with its own stack.
+
+### Fix
+
+Read the pipes asynchronously in the service's runtime (its LocalSet): the child's stdout and stderr
+as tokio's async pipes (`tokio::process`, or the raw pipes through `AsyncFd`), one task per pipe, the
+lines to the log as now. No threads besides the runtime's.
+
+### Done when
+
+The service has the runtime's threads only, however many processes the session runs; a test that a
+child's stdout and stderr lines reach the log, with the child's name, and that its ending closes the
+task.
