@@ -4,7 +4,7 @@ import QtTest
 import Maia.Displays
 
 // The Displays page against the real displays service on its fake backend (with-displays-service.sh:
-// the 27" monitor at 0,0 at 125 %, primary; the laptop's panel to its right at 100 %). What a user
+// the 27" monitor at 0,0 at 150 %, primary; the laptop's panel to its right at 100 %). What a user
 // does: a display chosen on the drawing, a display dragged to the other side, a scale applied then
 // reverted (by the button and by Escape), a new arrangement applied and kept, a display turned off
 // and found again in the list of displays to turn it on.
@@ -100,14 +100,14 @@ Item {
             const { page, layout } = _open()
             const monitor = find(page, "tile" + _row(layout, false))
             const laptop = find(page, "tile" + _row(layout, true))
-            // Drawn to scale, side by side: 3072 and 1920 logical pixels wide
+            // Drawn to scale, side by side: 2560 and 1920 logical pixels wide
             verify(monitor.visible && laptop.visible)
-            fuzzyCompare(monitor.width / laptop.width, 3072 / 1920, 0.02)
+            fuzzyCompare(monitor.width / laptop.width, 2560 / 1920, 0.02)
             verify(laptop.x > monitor.x)
             // The primary display is chosen at first: its name over its settings, its scale
             compare(find(page, "selectedGroup").title, "Dell 27″")
             compare(find(page, "primaryField").value, _row(layout, false))
-            verify(find(page, "scale125").chosen)
+            verify(find(page, "scale150").chosen)
             verify(find(page, "scale300") !== undefined)
             // Nothing changed: nothing to apply
             verify(!find(page, "applyRow").visible)
@@ -141,7 +141,7 @@ Item {
             verify(find(page, "applyRow").visible)
             _click(page, find(page, "resetButton"))
             verify(!layout.dirty)
-            compare(_value(layout, laptopRow, DisplayLayout.XRole), 3072)
+            compare(_value(layout, laptopRow, DisplayLayout.XRole), 2560)
             verify(!find(page, "applyRow").visible)
         }
 

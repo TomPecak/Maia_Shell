@@ -108,12 +108,12 @@ void TestDisplays::whatAShellSees()
 
     OutputsModel *outputs = displays.outputs();
     QCOMPARE(outputs->rowCount(), 2);
-    // Left to right: the monitor at 0,0 at 1.25, the laptop at 3072
+    // Left to right: the monitor at 0,0 at 1.5, the laptop at 3840 / 1.5
     const QModelIndex first = outputs->index(0);
     QCOMPARE(outputs->data(first, OutputsModel::IdRole).toString(), Monitor);
-    QCOMPARE(outputs->data(first, OutputsModel::ScaleRole).toDouble(), 1.25);
+    QCOMPARE(outputs->data(first, OutputsModel::ScaleRole).toDouble(), 1.5);
     QVERIFY(outputs->data(first, OutputsModel::PrimaryRole).toBool());
-    QCOMPARE(outputs->data(outputs->index(1), OutputsModel::XRole).toInt(), 3072);
+    QCOMPARE(outputs->data(outputs->index(1), OutputsModel::XRole).toInt(), 2560);
     QCOMPARE(outputs->data(outputs->index(1), OutputsModel::BuiltInRole).toBool(), true);
 }
 
@@ -122,7 +122,7 @@ void TestDisplays::editingALayout()
     DisplayLayout layout;
     QTRY_COMPARE(layout.rowCount(), 2);
     QVERIFY(!layout.dirty());
-    QCOMPARE(layout.bounds(), QRect(0, 0, 3072 + 1920, 1728));
+    QCOMPARE(layout.bounds(), QRect(0, 0, 2560 + 1920, 1440));
     const int laptop = rowOf(layout, Laptop);
     const int monitor = rowOf(layout, Monitor);
     QCOMPARE(layout.primaryRow(), monitor);
@@ -142,7 +142,8 @@ void TestDisplays::editingALayout()
     layout.setSize(monitor, 2560, 1440);
     QCOMPARE(value(layout, Monitor, DisplayLayout::WidthRole).toInt(), 2560);
     QCOMPARE(value(layout, Monitor, DisplayLayout::RefreshRole).toInt(), 59951);
-    QCOMPARE(value(layout, Monitor, DisplayLayout::LogicalWidthRole).toInt(), 2048);
+    // Its scale kept: 2560 / 1.5
+    QCOMPARE(value(layout, Monitor, DisplayLayout::LogicalWidthRole).toInt(), 1707);
     layout.setScale(monitor, 1.0);
     QCOMPARE(value(layout, Monitor, DisplayLayout::LogicalWidthRole).toInt(), 2560);
 

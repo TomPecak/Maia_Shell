@@ -42,20 +42,44 @@ pub struct Layout {
     pub outputs: BTreeMap<String, OutputConfig>,
 }
 
-/// Logical dpi the default scale aims at
+/// Logical dpi the default scale aims at, by how far the eyes are: a monitor at arm's length, a
+/// laptop's panel closer, a TV across the room (as KWin tells a TV: a screen over 50 cm tall)
 const MONITOR_DPI: f64 = 110.0;
 const PANEL_DPI: f64 = 135.0;
+const TV_DPI: f64 = 35.0;
+const TV_HEIGHT_MM: u32 = 500;
+/// Logical pixels left at least, each way
+const MIN_LOGICAL: f64 = 800.0;
+/// Below this the scale is 1: a slight scaling only blurs
+const LOWEST_SCALE: f64 = 1.2;
 
-/// The default scale of a screen in a mode
-pub fn default_scale(output: &Output, width_px: u32) -> f64 {
-    if output.physical_width == 0 || width_px == 0 {
+fn quarter(value: f64) -> f64 {
+    (value * 4.0).round() / 4.0
+}
+
+/// The default scale of a screen in a mode: its density over the target of its kind, to the nearest
+/// quarter (what Maia Settings offers); 1 below 1.2, with a size under 3 mm (a screen misreporting
+/// it) or none, and never so large that fewer than 800 logical pixels are left either way
+pub fn default_scale(output: &Output, width_px: u32, height_px: u32) -> f64 {
+    if output.physical_width < 3 || output.physical_height < 3 || width_px == 0 || height_px == 0 {
         return 1.0;
     }
-    let dpi = f64::from(width_px) / (f64::from(output.physical_width) / 25.4);
-    let target = if output.built_in { PANEL_DPI } else { MONITOR_DPI };
-    // Rounded down to a quarter (a small epsilon: 1.4999 is 1.5)
-    let quarters = ((dpi / target) * 4.0 + 1e-6).floor() / 4.0;
-    quarters.clamp(1.0, 3.0)
+    let target = if output.built_in {
+        PANEL_DPI
+    } else if output.physical_height > TV_HEIGHT_MM {
+        TV_DPI
+    } else {
+        MONITOR_DPI
+    };
+    let dpi_x = f64::from(width_px) / (f64::from(output.physical_width) / 25.4);
+    let dpi_y = f64::from(height_px) / (f64::from(output.physical_height) / 25.4);
+    let scale = dpi_x.min(dpi_y) / target;
+    if scale < LOWEST_SCALE {
+        return 1.0;
+    }
+    // The largest quarter that leaves 800 logical pixels
+    let largest = ((f64::from(width_px.min(height_px)) / MIN_LOGICAL) * 4.0 + 1e-6).floor() / 4.0;
+    quarter(scale).min(largest).clamp(1.0, 3.0)
 }
 
 /// The screen that is primary by default: the largest external one, else the largest
@@ -88,7 +112,7 @@ pub fn default_layout(outputs: &[Output]) -> Layout {
             refresh: mode.refresh,
             x,
             y: 0,
-            scale: default_scale(output, mode.width),
+            scale: default_scale(output, mode.width, mode.height),
             transform: Transform::Normal,
         };
         x += config.logical_size().0;
@@ -198,19 +222,39 @@ mod tests {
         o
     }
 
+    fn screen(connector: &str, width_mm: u32, height_mm: u32) -> Output {
+        let mut o = Output::new(connector, "X", "Y", connector);
+        (o.physical_width, o.physical_height) = (width_mm, height_mm);
+        o
+    }
+
     #[test]
     fn scales_follow_the_density() {
-        // 162 dpi monitor: 1.25 (what the user chose in KDE); 157 dpi panel: 1.0
-        assert_eq!(default_scale(&dell(), 3840), 1.25);
-        assert_eq!(default_scale(&laptop(), 1920), 1.0);
-        // A 24" full HD monitor: 1.0; a 13" 3K panel: 1.75; unknown size: 1.0
-        let mut fhd = Output::new("HDMI-A-1", "X", "Y", "1");
-        fhd.physical_width = 530;
-        assert_eq!(default_scale(&fhd, 1920), 1.0);
-        let mut small = Output::new("eDP-1", "X", "Y", "");
-        small.physical_width = 290;
-        assert_eq!(default_scale(&small, 3000), 1.75);
-        assert_eq!(default_scale(&Output::new("HEADLESS-1", "", "", ""), 1920), 1.0);
+        // What the user chose: a 27" 4K monitor (163 dpi) at 1.5, a 14" full HD panel (158 dpi) at 1
+        assert_eq!(default_scale(&screen("DP-1", 597, 336), 3840, 2160), 1.5);
+        assert_eq!(default_scale(&screen("eDP-1", 309, 174), 1920, 1080), 1.0);
+        assert_eq!(default_scale(&dell(), 3840, 2160), 1.5);
+        assert_eq!(default_scale(&laptop(), 1920, 1080), 1.0);
+        // Monitors: 24" 4K 1.75, 32" 4K 1.25, 27" 1440p and 24" full HD 1, a 34" ultrawide 1
+        assert_eq!(default_scale(&screen("DP-2", 527, 296), 3840, 2160), 1.75);
+        assert_eq!(default_scale(&screen("DP-2", 698, 393), 3840, 2160), 1.25);
+        assert_eq!(default_scale(&screen("DP-2", 597, 336), 2560, 1440), 1.0);
+        assert_eq!(default_scale(&screen("DP-2", 530, 300), 1920, 1080), 1.0);
+        assert_eq!(default_scale(&screen("DP-2", 800, 335), 3440, 1440), 1.0);
+        // Panels: 13.3" 2560x1600 1.75, 13" 3K 2, 15.6" 4K 2; 13.3" full HD 1.25 (1.23: just over
+        // 1.2, and 800 logical pixels high leave room for 1.25)
+        assert_eq!(default_scale(&screen("eDP-1", 286, 179), 2560, 1600), 1.75);
+        assert_eq!(default_scale(&screen("eDP-1", 290, 193), 3000, 2000), 2.0);
+        assert_eq!(default_scale(&screen("eDP-1", 344, 194), 3840, 2160), 2.0);
+        assert_eq!(default_scale(&screen("eDP-1", 294, 165), 1920, 1080), 1.25);
+        // TVs (over 50 cm tall): 55" 4K 2.25, 65" full HD 1
+        assert_eq!(default_scale(&screen("HDMI-A-1", 1210, 680), 3840, 2160), 2.25);
+        assert_eq!(default_scale(&screen("HDMI-A-1", 1430, 800), 1920, 1080), 1.0);
+        // Never under 800 logical pixels: a dense 1366x768 panel stays at 1
+        assert_eq!(default_scale(&screen("eDP-1", 200, 112), 1366, 768), 1.0);
+        // No size, or a misreported one (under 3 mm): 1
+        assert_eq!(default_scale(&Output::new("HEADLESS-1", "", "", ""), 1920, 1080), 1.0);
+        assert_eq!(default_scale(&screen("DP-3", 2, 1), 3840, 2160), 1.0);
     }
 
     #[test]
@@ -219,9 +263,9 @@ mod tests {
         assert_eq!(layout.primary, dell().id);
         let d = &layout.outputs[&dell().id];
         let l = &layout.outputs[&laptop().id];
-        assert_eq!((d.x, d.y, d.scale, d.width), (0, 0, 1.25, 3840));
-        // The laptop to its right: 3840 / 1.25
-        assert_eq!((l.x, l.y, l.scale), (3072, 0, 1.0));
+        assert_eq!((d.x, d.y, d.scale, d.width), (0, 0, 1.5, 3840));
+        // The laptop to its right: 3840 / 1.5
+        assert_eq!((l.x, l.y, l.scale), (2560, 0, 1.0));
         assert!(validate(&layout, &[laptop(), dell()]).is_ok());
     }
 
@@ -280,7 +324,7 @@ mod tests {
         let n = normalized(layout);
         assert_eq!(n.outputs[&dell().id].x, 0);
         assert_eq!(n.outputs[&dell().id].y, 0);
-        assert_eq!(n.outputs[&laptop().id].x, 3072);
+        assert_eq!(n.outputs[&laptop().id].x, 2560);
     }
 
     #[test]

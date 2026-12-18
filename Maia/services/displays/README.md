@@ -13,8 +13,11 @@ primary screen (where the shell puts its dock, panels and control center).
 the serial is missing. The ids of the screens connected together are a *set*; the layout the user
 applied for a set is remembered and applied again when the set comes back (a monitor plugged in, a
 laptop docked). A new set gets the default: an external monitor primary (the largest), else the
-built-in panel; the preferred modes; a scale from the density (about 110 logical dpi on a monitor,
-135 on a laptop's panel, rounded down to a quarter); the primary screen at 0,0 and the others to its
+built-in panel; the preferred modes; a scale from the density, by how far the eyes are (about 110
+logical dpi on a monitor, 135 on a laptop's panel, 35 on a TV, a screen over 50 cm tall), to the
+nearest quarter; 100 % below 120 % (a slight scaling only blurs), with no size or a misreported one,
+and never fewer than 800 logical pixels either way (a 27" 4K monitor 150 %, a 14" full HD panel
+100 %, a 24" 4K 175 %, a 55" 4K TV 225 %); the primary screen at 0,0 and the others to its
 right.
 
 **KWin.** KWin has protocols of its own (`kde_output_device_v2`, `kde_output_management_v2`,

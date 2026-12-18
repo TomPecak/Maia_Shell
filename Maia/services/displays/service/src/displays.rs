@@ -167,14 +167,14 @@ mod tests {
     }
     fn laptop() -> Output {
         let mut o = Output::new("eDP-1", "BOE", "0x0A7C", "");
-        o.physical_width = 310;
+        (o.physical_width, o.physical_height) = (310, 170);
         o.modes = vec![mode(1920, 1080)];
         o.current_mode = Some(0);
         o
     }
     fn dell() -> Output {
         let mut o = Output::new("DP-1", "Dell Inc.", "DELL U2725QE", "29JM934");
-        o.physical_width = 600;
+        (o.physical_width, o.physical_height) = (600, 340);
         o.modes = vec![mode(3840, 2160)];
         o.current_mode = Some(0);
         o.x = 1920;

@@ -183,11 +183,11 @@ async fn fake_machine_default_apply_and_remember() {
                 let _service = start_service(&dir, &envs);
                 let client = connect(&dir).await;
                 let (seen, _subscription) = watch(&client).await;
-                // The default: the monitor primary at 0,0 at 1.25, the laptop to its right
-                let state = wait_for(&seen, "the default layout", |s| s.screens.len() == 2 && s.screens[0].id == MONITOR && s.screens[1].x == 3072).await;
+                // The default: the monitor primary at 0,0 at 1.5 (163 dpi), the laptop to its right
+                let state = wait_for(&seen, "the default layout", |s| s.screens.len() == 2 && s.screens[0].id == MONITOR && s.screens[1].x == 2560).await;
                 assert!(state.available && state.can_configure && !state.remembered);
                 assert_eq!(state.primary, MONITOR);
-                assert_eq!(state.screens[0].scale, 1.25);
+                assert_eq!(state.screens[0].scale, 1.5);
 
                 // A wrong layout: refused, nothing changes
                 let (error, _) = apply(&client, MONITOR, &[(MONITOR, false, 3840, 2160, 0, 0, 1.0), (LAPTOP, false, 1920, 1080, 0, 0, 1.0)], false).await;
