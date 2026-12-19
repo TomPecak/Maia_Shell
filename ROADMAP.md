@@ -186,6 +186,14 @@ fallback.
       `QML_IMPORT_PATH` (the shell's `QmlGui` does it the other way, correctly).
 - [ ] **Public C++ API** of the QML modules (installed headers, `find_package`), once a program
       outside this repository needs it.
+- [ ] **Sound without libpulse, later.** `maia-audio-service` talks to the sound server through
+      libpulse (`libpulse-binding`, chosen 2026-12-19 for its maturity). A pure-Rust client of the
+      PulseAudio protocol (`pulseaudio`, pulseaudio-rs 0.3) worked as well on the user's PipeWire
+      and is simpler (one tokio thread, no C libraries in the process, no `libpulse-dev`), but it is
+      young: its encoding differs from libpulse's (libpulse rejects what it accepts; its `SourceInfo`
+      writer misses fields at protocol 34+). Reconsider when it matures: a 1.0, fixes of those, wide
+      use. Only `service/src/pulse.rs` would change (model.rs and audio.rs know no sound library);
+      the tests' fake server already uses it (`fake-pulse/`).
 - [ ] **A timer service** (the original proof of concept: Lumen's timer keeps running when the
       frontend changes). The contracts and the Qt bridge it was to prove are proven by the services
       above; do it when Lumen's timer needs it.
