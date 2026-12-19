@@ -18,7 +18,7 @@ use std::time::Duration;
 use capnp_rpc::{RpcSystem, rpc_twoparty_capnp, twoparty};
 use futures::AsyncReadExt;
 use maia_audio::audio_capnp::{self as a, audio_service, listener};
-use maia_audio::fake::{self, FakeServer, World};
+use maia_fake_pulse::{self as fake, FakeServer, World};
 use tokio_util::compat::TokioAsyncReadCompatExt;
 
 #[derive(Clone, Debug, Default)]

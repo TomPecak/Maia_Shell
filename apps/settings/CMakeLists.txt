@@ -110,11 +110,12 @@ if(BUILD_TESTING)
         get_target_property(session_service maia-session-service MAIA_CARGO_BINARY)
         get_target_property(displays_service maia-displays-service MAIA_CARGO_BINARY)
         get_target_property(audio_service maia-audio-service MAIA_CARGO_BINARY)
+        get_target_property(fake_pulse_server maia-fake-pulse-server MAIA_CARGO_BINARY)
         add_test(NAME maia-settings-pages
             COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tests/with-apps-service.sh" "${apps_service}"
                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/with-session-service.sh" "${session_service}"
                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/with-displays-service.sh" "${displays_service}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/with-audio-service.sh" "${audio_service}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/with-audio-service.sh" "${fake_pulse_server}" "${audio_service}"
                     "${MAIA_QMLTESTRUNNER}" -import "${settings_test_imports}" -import "${MAIA_QML_BUILD_DIR}"
                     -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/pages")
         set_tests_properties(maia-settings-pages PROPERTIES ENVIRONMENT

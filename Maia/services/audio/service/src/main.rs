@@ -5,8 +5,8 @@
 //!
 //! Socket: $MAIA_AUDIO_SOCKET, or $XDG_RUNTIME_DIR/maia/audio.sock
 //! Settings: $MAIA_AUDIO_SETTINGS, or $MAIA_CONFIG_DIR/maia-audio-service.json
-//! Sound server: $PULSE_SERVER (unix:…), or $XDG_RUNTIME_DIR/pulse/native (pipewire-pulse);
-//! $MAIA_AUDIO_BACKEND=fake: a fake one of its own (a laptop with a monitor, no sound at all).
+//! Sound server: libpulse's own rules ($PULSE_SERVER, else the session's pipewire-pulse or
+//! PulseAudio); the tests give a fake one (../fake-pulse) through $PULSE_SERVER.
 
 #![forbid(unsafe_code)]
 
@@ -15,7 +15,6 @@ use std::path::PathBuf;
 
 use maia_audio::rpc::{AudioService, Hub};
 use maia_audio::store::{self, Store};
-use maia_audio::{fake, pulse};
 use tokio::signal::unix::{SignalKind, signal};
 
 fn runtime_dir() -> PathBuf {
@@ -53,10 +52,6 @@ fn main() -> std::process::ExitCode {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let backend = std::env::var("MAIA_AUDIO_BACKEND").unwrap_or_default();
-    if !backend.is_empty() && backend != fake::NAME {
-        return Err(format!("unknown backend \"{backend}\" (none, or {})", fake::NAME).into());
-    }
     let path = socket_path();
     let listener = bind(&path)?;
     let socket_inode = std::fs::metadata(&path)?.ino();
@@ -65,14 +60,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let local = tokio::task::LocalSet::new();
     let result = local
         .run_until(async {
-            let server = if backend == fake::NAME {
-                fake::start_for_service(path.parent().unwrap_or(&runtime_dir()))?
-            } else {
-                pulse::socket_path().ok_or("no XDG_RUNTIME_DIR: the sound server cannot be found")?
-            };
             let hub = Hub::new(store);
             let service = AudioService::client(hub.clone());
-            tokio::task::spawn_local(Hub::run(hub, server));
+            tokio::task::spawn_local(Hub::run(hub));
 
             eprintln!("maia-audio-service {} serves {}", env!("CARGO_PKG_VERSION"), path.display());
             let accept = async {

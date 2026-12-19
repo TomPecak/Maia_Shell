@@ -7,7 +7,8 @@ volumes, and the applications that play.
 | Part | What it is |
 |---|---|
 | `contract/audio.capnp` | The contract: the state (devices, streams, cards, over-amplification), the default device, volume, mute, the volume keys' step, an application's volume, mute and move, a card's profile |
-| `service/` | `maia-audio-service` (Rust): the sound server over the PulseAudio protocol (pipewire-pulse, or PulseAudio itself), followed by its events; Maia's own setting in `maia-audio-service.json` |
+| `service/` | `maia-audio-service` (Rust): the sound server through libpulse (pipewire-pulse, or PulseAudio itself), followed by its events; Maia's own setting in `maia-audio-service.json` |
+| `fake-pulse/` | A fake PulseAudio server for the tests only (`maia-fake-pulse-server`, built with BUILD_TESTING, never installed) |
 | `qml/` | `Maia.Audio` (C++): `Audio` (the default output and input at hand for a volume control or a desktop widget), `DevicesModel` (outputs, inputs), `StreamsModel` (the applications) |
 
 **The stack.** PipeWire mixes; WirePlumber decides (links, the default devices the user chose,
@@ -16,10 +17,12 @@ PulseAudio protocol, as GNOME (libgvc) and KDE (plasma-pa) use it. The service i
 of the session that talks to it: the shells, Maia Settings and widgets share its state over Cap'n
 Proto instead of a library in each process.
 
-**The protocol.** Its encoding is the `pulseaudio` crate's (pure Rust, no libpulse); the connection
-is the service's own on tokio (`pulse.rs`): a request waits for its own reply, the replies and the
-server's events are read as they come. Every change is followed through a subscription; nothing is
-polled.
+**The library.** libpulse, the PulseAudio client library that GNOME, KDE and nearly every
+application use, through the `libpulse-binding` crate (a safe Rust API: no unsafe code in the
+service). Building needs `libpulse-dev`; running, `libpulse0` and a sound server (`pipewire-pulse`).
+libpulse runs its event loop in a thread of its own; its callbacks only send owned copies to the
+service's tokio thread (`pulse.rs`). Every change is followed through a subscription; nothing is
+polled. A request whose connection is lost answers at once (unavailable), it never waits forever.
 
 **Policy.** The service never changes the default device by itself: a device plugged in (a monitor
 with speakers, a USB headset) does not take the sound away, as in GNOME; the user chooses it in the
@@ -27,8 +30,10 @@ shell or in Maia Settings › Sound, and WirePlumber remembers the choice. Reque
 something are done in the order they come. Over-amplification (louder than 100 %, up to 150 %) is
 Maia's setting; turned off, every volume over 100 % goes back to 100 %.
 
-**Trying it.** `MAIA_AUDIO_BACKEND=fake` runs a fake PulseAudio server of its own (the real
-protocol, no sound at all): a laptop with speakers, a monitor's HDMI sound, a microphone and Firefox
-playing. `cargo test` runs the model, the connection's framing, the settings file, and the service
-over its socket against that server (every request, a monitor unplugged, an application starting
-and ending, the sound server missing and then there). The tests never touch the user's sound.
+**Trying it.** `maia-fake-pulse-server <socket>` (fake-pulse/) is a PulseAudio server of its own:
+the real protocol (the pulseaudio crate's encoding), no sound at all, a laptop with speakers, a
+monitor's HDMI sound, a microphone and Firefox playing. Point the service at it with
+`PULSE_SERVER=unix:<socket>`. `cargo test` runs the model, the settings file, and the service over
+its socket, through libpulse, against that server (every request, a monitor unplugged, an
+application starting and ending, the sound server missing and then there). The tests never touch
+the user's sound.

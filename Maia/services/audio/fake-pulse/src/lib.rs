@@ -1,6 +1,10 @@
-//! A sound server for tests and interface work (MAIA_AUDIO_BACKEND=fake): a PulseAudio server of
-//! its own on a Unix socket, speaking the real protocol (the service's connection is the one it
-//! uses with pipewire-pulse), with no sound at all. It plays a laptop like the user's: built-in
+#![forbid(unsafe_code)]
+
+//! A PulseAudio server for the audio service's tests and interface work (not part of the service):
+//! a server of its own on a Unix socket, speaking the real protocol to libpulse (the service's
+//! connection is the one it uses with pipewire-pulse), with no sound at all. The protocol's
+//! encoding is the pulseaudio crate's (pure Rust); the program maia-fake-pulse-server runs it for
+//! tests in other languages (Maia.Audio, Maia Settings). It plays a laptop like the user's: built-in
 //! speakers, a monitor's sound over HDMI (plugged in or not), a microphone, a card with a speakers
 //! and a headphones profile, and Firefox playing.
 //!
@@ -23,10 +27,25 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::UnixListener;
 use tokio::sync::mpsc;
 
-use crate::model::NORMAL;
-use crate::pulse::{Frame, read_frame};
+/// The server's 100 %
+const NORMAL: u32 = 0x10000;
 
-pub const NAME: &str = "fake";
+/// A whole message: its descriptor and its payload
+type Frame = Vec<u8>;
+
+/// One whole message from the socket
+async fn read_frame(reader: &mut (impl tokio::io::AsyncRead + Unpin)) -> std::io::Result<Frame> {
+    use tokio::io::AsyncReadExt;
+    let mut frame = vec![0u8; protocol::DESCRIPTOR_SIZE];
+    reader.read_exact(&mut frame).await?;
+    let length = u32::from_be_bytes([frame[0], frame[1], frame[2], frame[3]]) as usize;
+    if length > 16 * 1024 * 1024 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "a message too long"));
+    }
+    frame.resize(protocol::DESCRIPTOR_SIZE + length, 0);
+    reader.read_exact(&mut frame[protocol::DESCRIPTOR_SIZE..]).await?;
+    Ok(frame)
+}
 
 /// The protocol version the fake server speaks: 33, the last one before ports got an availability
 /// group and a type, which the crate writes for a sink but not for a source (its reader expects
@@ -42,6 +61,16 @@ pub const HEADPHONES_PROFILE: &str = "HiFi (HDMI1, Headphones, Mic1)";
 
 fn c(text: &str) -> CString {
     CString::new(text).unwrap_or_default()
+}
+
+/// What libpulse checks in every device and stream: a valid sample spec, a channel map and a
+/// volume of as many channels, and (for an output) at least one format
+fn spec() -> protocol::SampleSpec {
+    protocol::SampleSpec { format: protocol::SampleFormat::S16Le, channels: 2, sample_rate: 48000 }
+}
+
+fn pcm() -> protocol::FormatInfo {
+    protocol::FormatInfo::new(protocol::FormatEncoding::Pcm)
 }
 
 fn props(pairs: &[(Prop, &str)]) -> Props {
@@ -78,11 +107,14 @@ fn sink(index: u32, name: &str, description: &str, port: protocol::port_info::Po
         name: c(name),
         description: Some(c(&format!("Raptor Lake-P/U/H cAVS {description}"))),
         props: props(&[(Prop::DeviceBus, "pci"), (Prop::DeviceIconName, icon), (Prop::DeviceProductName, "Raptor Lake-P/U/H cAVS")]),
+        sample_spec: spec(),
         channel_map: ChannelMap::stereo(),
         cvolume: stereo(level),
+        base_volume: Volume::from_u32_clamped(NORMAL),
         card_index: Some(1),
         ports: vec![port],
         active_port: 0,
+        formats: vec![pcm()],
         ..Default::default()
     }
 }
@@ -95,8 +127,11 @@ fn source(index: u32, name: &str, monitor_of: Option<u32>) -> protocol::SourceIn
         name: c(name),
         description: Some(c("Raptor Lake-P/U/H cAVS Stereo Microphone")),
         props: props(&[(Prop::DeviceBus, "pci"), (Prop::DeviceProductName, "Raptor Lake-P/U/H cAVS")]),
+        sample_spec: spec(),
         channel_map: ChannelMap::stereo(),
         cvolume: stereo(1.0),
+        base_volume: Volume::from_u32_clamped(NORMAL),
+        formats: vec![pcm()],
         monitor_of_sink_index: monitor_of,
         monitor_of_sink_name: monitor_of.map(|_| c(SPEAKER)),
         card_index: Some(1),
@@ -117,7 +152,9 @@ pub fn playing(index: u32, app: &str, binary: &str, title: &str, sink: u32) -> p
         name: c(title),
         props: props(&[(Prop::ApplicationName, app), (Prop::ApplicationProcessBinary, binary), (Prop::MediaName, title)]),
         sink_index: sink,
+        sample_spec: spec(),
         channel_map: ChannelMap::stereo(),
+        format: pcm(),
         cvolume: stereo(1.0),
         has_volume: true,
         volume_writable: true,
@@ -208,6 +245,7 @@ impl World {
             server_version: Some(c("15.0.0")),
             default_sink_name: Some(c(&w.default_sink)),
             default_source_name: Some(c(&w.default_source)),
+            sample_spec: spec(),
             channel_map: ChannelMap::stereo(),
             ..Default::default()
         };
@@ -379,13 +417,6 @@ async fn client(stream: tokio::net::UnixStream, world: Rc<RefCell<World>>) {
             break;
         }
     }
-}
-
-/// The fake server of a fake session (MAIA_AUDIO_BACKEND=fake): the laptop, on a socket of its own
-pub fn start_for_service(runtime: &Path) -> std::io::Result<std::path::PathBuf> {
-    let path = runtime.join(format!("maia-audio-fake-{}.sock", std::process::id()));
-    FakeServer::start(&path, World::laptop())?;
-    Ok(path)
 }
 
 #[cfg(test)]

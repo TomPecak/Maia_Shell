@@ -1,12 +1,10 @@
 //! What the service knows of the sound server: its devices, streams and cards as the server reports
-//! them (kept whole, by the server's index), the default devices, and Maia's own setting
+//! them (owned copies, by the server's index), the default devices, and Maia's own setting
 //! (over-amplification). Clients get it as model.rs makes it.
 
 use std::collections::BTreeMap;
 
-use pulseaudio::protocol;
-
-use crate::model::{self, Card, Device, Stream};
+use crate::model::{self, Card, Device, RawCard, RawDevice, RawServer, RawStream, Stream};
 
 /// One step of the volume keys
 pub const STEP: f32 = 0.05;
@@ -19,17 +17,17 @@ pub struct Audio {
     pub server: String,
     default_sink: String,
     default_source: String,
-    sinks: BTreeMap<u32, protocol::SinkInfo>,
-    sources: BTreeMap<u32, protocol::SourceInfo>,
-    streams: BTreeMap<u32, protocol::SinkInputInfo>,
-    cards: BTreeMap<u32, protocol::CardInfo>,
+    sinks: BTreeMap<u32, RawDevice>,
+    sources: BTreeMap<u32, RawDevice>,
+    streams: BTreeMap<u32, RawStream>,
+    cards: BTreeMap<u32, RawCard>,
     pub over_amplification: bool,
 }
 
 /// What a client asks about: a device of either kind
 pub enum Target<'a> {
-    Output(&'a protocol::SinkInfo),
-    Input(&'a protocol::SourceInfo),
+    Output(&'a RawDevice),
+    Input(&'a RawDevice),
 }
 
 impl Audio {
@@ -46,47 +44,28 @@ impl Audio {
         *self = Audio::new(self.over_amplification);
     }
 
-    pub fn set_server(&mut self, info: &protocol::ServerInfo) {
+    pub fn set_server(&mut self, info: &RawServer) {
         self.available = true;
-        let text = |v: &Option<std::ffi::CString>| v.as_deref().map(model::text).unwrap_or_default();
-        self.server = text(&info.server_name);
-        let version = text(&info.server_version);
-        if !version.is_empty() && !self.server.contains(&version) {
-            self.server = format!("{} {version}", self.server).trim().to_string();
+        self.server = info.name.clone();
+        if !info.version.is_empty() && !self.server.contains(&info.version) {
+            self.server = format!("{} {}", self.server, info.version).trim().to_string();
         }
-        self.default_sink = text(&info.default_sink_name);
-        self.default_source = text(&info.default_source_name);
+        self.default_sink = info.default_sink.clone();
+        self.default_source = info.default_source.clone();
     }
 
-    pub fn set_sink(&mut self, info: protocol::SinkInfo) {
+    pub fn set_sink(&mut self, info: RawDevice) {
         self.sinks.insert(info.index, info);
     }
-    pub fn set_source(&mut self, info: protocol::SourceInfo) {
+    pub fn set_source(&mut self, info: RawDevice) {
         self.sources.insert(info.index, info);
     }
-    pub fn set_stream(&mut self, info: protocol::SinkInputInfo) {
+    pub fn set_stream(&mut self, info: RawStream) {
         self.streams.insert(info.index, info);
     }
-    pub fn set_card(&mut self, info: protocol::CardInfo) {
+    pub fn set_card(&mut self, info: RawCard) {
         self.cards.insert(info.index, info);
     }
-    /// A volume the server took (before its event tells it): what later requests see at once
-    pub fn took_sink_volume(&mut self, index: u32, volume: protocol::ChannelVolume) {
-        if let Some(sink) = self.sinks.get_mut(&index) {
-            sink.cvolume = volume;
-        }
-    }
-    pub fn took_source_volume(&mut self, index: u32, volume: protocol::ChannelVolume) {
-        if let Some(source) = self.sources.get_mut(&index) {
-            source.cvolume = volume;
-        }
-    }
-    pub fn took_stream_volume(&mut self, index: u32, volume: protocol::ChannelVolume) {
-        if let Some(stream) = self.streams.get_mut(&index) {
-            stream.cvolume = volume;
-        }
-    }
-
     pub fn remove_sink(&mut self, index: u32) {
         self.sinks.remove(&index);
     }
@@ -100,22 +79,39 @@ impl Audio {
         self.cards.remove(&index);
     }
 
+    /// A volume the server took (before its event tells it): what later requests see at once
+    pub fn took_sink_volume(&mut self, index: u32, volume: Vec<u32>) {
+        if let Some(sink) = self.sinks.get_mut(&index) {
+            sink.volume = volume;
+        }
+    }
+    pub fn took_source_volume(&mut self, index: u32, volume: Vec<u32>) {
+        if let Some(source) = self.sources.get_mut(&index) {
+            source.volume = volume;
+        }
+    }
+    pub fn took_stream_volume(&mut self, index: u32, volume: Vec<u32>) {
+        if let Some(stream) = self.streams.get_mut(&index) {
+            stream.volume = volume;
+        }
+    }
+
     fn card_name(&self, index: Option<u32>) -> String {
-        index.and_then(|i| self.cards.get(&i)).map(|c| model::text(&c.name)).unwrap_or_default()
+        index.and_then(|i| self.cards.get(&i)).map(|c| c.name.clone()).unwrap_or_default()
     }
 
     pub fn outputs(&self) -> Vec<Device> {
-        self.sinks.values().map(|s| model::output(s, self.card_name(s.card_index), &self.default_sink)).collect()
+        self.sinks.values().map(|s| model::output(s, self.card_name(s.card), &self.default_sink)).collect()
     }
 
     pub fn inputs(&self) -> Vec<Device> {
-        self.sources.values().filter_map(|s| model::input(s, self.card_name(s.card_index), &self.default_source)).collect()
+        self.sources.values().filter_map(|s| model::input(s, self.card_name(s.card), &self.default_source)).collect()
     }
 
     pub fn streams(&self) -> Vec<Stream> {
         self.streams
             .values()
-            .filter_map(|s| model::stream(s, self.sinks.get(&s.sink_index).map(|k| model::text(&k.name)).unwrap_or_default()))
+            .filter_map(|s| model::stream(s, self.sinks.get(&s.sink).map(|k| k.name.clone()).unwrap_or_default()))
             .collect()
     }
 
@@ -124,34 +120,30 @@ impl Audio {
     }
 
     pub fn device(&self, id: &str) -> Option<Target<'_>> {
-        if let Some(sink) = self.sinks.values().find(|s| s.name.to_bytes() == id.as_bytes()) {
+        if let Some(sink) = self.sinks.values().find(|s| s.name == id) {
             return Some(Target::Output(sink));
         }
         // An output's monitor is no input of the user's
-        self.sources
-            .values()
-            .find(|s| s.name.to_bytes() == id.as_bytes() && s.monitor_of_sink_index.is_none())
-            .map(Target::Input)
+        self.sources.values().find(|s| s.name == id && s.monitor_of.is_none()).map(Target::Input)
     }
 
-    pub fn stream(&self, id: u32) -> Option<&protocol::SinkInputInfo> {
+    pub fn stream(&self, id: u32) -> Option<&RawStream> {
         self.streams.get(&id).filter(|s| model::stream(s, String::new()).is_some())
     }
 
-    pub fn card(&self, name: &str) -> Option<&protocol::CardInfo> {
-        self.cards.values().find(|c| c.name.to_bytes() == name.as_bytes())
+    pub fn card(&self, name: &str) -> Option<&RawCard> {
+        self.cards.values().find(|c| c.name == name)
     }
 
-    pub fn default_output(&self) -> Option<&protocol::SinkInfo> {
-        self.sinks.values().find(|s| s.name.to_bytes() == self.default_sink.as_bytes())
+    pub fn default_output(&self) -> Option<&RawDevice> {
+        self.sinks.values().find(|s| s.name == self.default_sink)
     }
 
     /// The default output's volume after `steps` steps, on the steps' grid, within 0 and the
     /// loudest allowed
     pub fn stepped(&self, steps: i8) -> Option<f32> {
         let sink = self.default_output()?;
-        let now = model::level(&sink.cvolume);
-        let grid = (now / STEP).round();
+        let grid = (model::level(&sink.volume) / STEP).round();
         Some(((grid + f32::from(steps)) * STEP).clamp(0.0, self.max_volume()))
     }
 
@@ -166,29 +158,24 @@ impl Audio {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pulseaudio::protocol::{ChannelVolume, Volume};
-    use std::ffi::CString;
+    use crate::model::NORMAL;
 
-    fn sink(index: u32, name: &str, level: u32) -> protocol::SinkInfo {
-        let mut volume = ChannelVolume::empty();
-        volume.push(Volume::from_u32_clamped(level));
-        volume.push(Volume::from_u32_clamped(level));
-        protocol::SinkInfo { index, name: CString::new(name).unwrap(), cvolume: volume, ..Default::default() }
+    fn sink(index: u32, name: &str, level: u32) -> RawDevice {
+        RawDevice { index, name: name.into(), volume: vec![level, level], ..Default::default() }
     }
 
     fn audio() -> Audio {
         let mut audio = Audio::new(false);
-        audio.set_server(&protocol::ServerInfo {
-            server_name: Some(CString::new("PulseAudio (on PipeWire 1.6.2)").unwrap()),
-            server_version: Some(CString::new("15.0.0").unwrap()),
-            default_sink_name: Some(CString::new("speaker").unwrap()),
-            default_source_name: Some(CString::new("mic").unwrap()),
-            ..Default::default()
+        audio.set_server(&RawServer {
+            name: "PulseAudio (on PipeWire 1.6.2)".into(),
+            version: "15.0.0".into(),
+            default_sink: "speaker".into(),
+            default_source: "mic".into(),
         });
         audio.set_sink(sink(1, "speaker", 45875));
-        audio.set_sink(sink(2, "hdmi", model::NORMAL));
-        audio.set_source(protocol::SourceInfo { index: 3, name: CString::new("mic").unwrap(), ..Default::default() });
-        audio.set_source(protocol::SourceInfo { index: 4, name: CString::new("speaker.monitor").unwrap(), monitor_of_sink_index: Some(1), ..Default::default() });
+        audio.set_sink(sink(2, "hdmi", NORMAL));
+        audio.set_source(RawDevice { index: 3, name: "mic".into(), ..Default::default() });
+        audio.set_source(RawDevice { index: 4, name: "speaker.monitor".into(), monitor_of: Some(1), ..Default::default() });
         audio
     }
 
@@ -215,7 +202,7 @@ mod tests {
         assert_eq!(audio.stepped(1), Some(0.75));
         assert_eq!((audio.stepped(-2).unwrap() * 100.0).round(), 60.0);
         // Never over 100 % without over-amplification, never under 0
-        audio.set_sink(sink(1, "speaker", model::NORMAL));
+        audio.set_sink(sink(1, "speaker", NORMAL));
         assert_eq!(audio.stepped(3), Some(1.0));
         audio.over_amplification = true;
         assert_eq!(audio.stepped(3), Some(1.15));
@@ -225,7 +212,7 @@ mod tests {
     #[test]
     fn too_loud_when_over_amplification_goes() {
         let mut audio = audio();
-        audio.set_sink(sink(2, "hdmi", model::NORMAL * 5 / 4));
+        audio.took_sink_volume(2, vec![NORMAL * 5 / 4, NORMAL]);
         assert_eq!(audio.too_loud().0, vec!["hdmi".to_string()]);
         audio.clear();
         assert!(!audio.available && audio.outputs().is_empty());

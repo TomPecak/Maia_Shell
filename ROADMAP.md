@@ -58,7 +58,7 @@ contracts (see "Principles" below).
       `X-GNOME-Autostart-enabled`, `X-KDE-autostart-condition`, the delay), skipping what KDE's units
       start and Plasma's own parts; Maia Settings › Startup Apps turns them on and off, adds and
       removes them (`Maia.Autostart`, its own socket, inotify).
-- [x] **Sound** (2026-12-19). `maia-audio-service` (Rust, the PulseAudio protocol to pipewire-pulse)
+- [x] **Sound** (2026-12-19). `maia-audio-service` (Rust, libpulse to pipewire-pulse)
       and `Maia.Audio`: outputs, inputs, the default ones, volumes, the applications that play,
       cards' profiles, over-amplification; a device plugged in never takes the sound away (as in
       GNOME). Maia Settings › Sound; the shells' volume controls use it (PulseAudioQt is gone from

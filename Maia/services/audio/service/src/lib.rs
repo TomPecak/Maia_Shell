@@ -7,9 +7,9 @@
 //!
 //! ```text
 //!   pipewire-pulse /       pulse.rs           audio.rs + model.rs         rpc.rs            clients
-//!   PulseAudio      ◄────► our connection ──► what is known, as      ──► whole state ───► Maia.Audio
-//!   (fake.rs: tests)       (the protocol's    clients see it               volumes, defaults ◄──
-//!                           encoding: crate)
+//!   PulseAudio      ◄────► libpulse      ───► what is known, as      ──► whole state ───► Maia.Audio
+//!   (../fake-pulse:        (its own thread)   clients see it               volumes, defaults ◄──
+//!    the tests)
 //! ```
 //!
 //! The sound server remembers the volumes and the default devices (WirePlumber); the service never
@@ -26,7 +26,6 @@ pub mod audio_capnp {
 }
 
 pub mod audio;
-pub mod fake;
 pub mod model;
 pub mod pulse;
 pub mod rpc;

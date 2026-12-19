@@ -50,6 +50,10 @@ if [ "${INSTALL_PACKAGES}" = 1 ]; then
     sudo apt install -y --no-install-recommends --no-install-suggests wayfire
     sudo apt install -y --no-install-recommends --no-install-suggests wireplumber
 
+    # Sound: maia-audio-service talks to the sound server through libpulse; PipeWire answers the
+    # PulseAudio protocol through pipewire-pulse
+    sudo apt install -y --no-install-recommends --no-install-suggests libpulse0 pipewire-pulse
+
     # Ubuntu 24.10
     # additional dependencies for kwin
     # sudo apt install -y libkf5globalaccel-bin breeze libkf5kcmutils5
@@ -88,6 +92,8 @@ if [ "${INSTALL_PACKAGES}" = 1 ]; then
     sudo apt install -y qml6-module-qtquick-dialogs
     # Wayland layer-shell QML module (org.kde.layershell): window layers and anchoring to screen edges
     sudo apt install -y --no-install-recommends --no-install-suggests qml6-module-org-kde-layershell
+    # Its library: Maia.Displays places the shell's windows on a screen through it
+    sudo apt install -y --no-install-recommends --no-install-suggests liblayershellqtinterface6
     # Sound of the kitchen timer in the Lumen frontend (QtMultimedia QML module and the alarm sound)
     sudo apt install -y qml6-module-qtmultimedia sound-theme-freedesktop
 

@@ -1,5 +1,6 @@
-// Maia.Audio against the real audio service on its fake sound server (MAIA_AUDIO_BACKEND=fake: the
-// laptop's speakers at 70 %, a monitor's HDMI sound, a microphone, Firefox playing). What a shell
+// Maia.Audio against the real audio service, which talks through libpulse to a fake PulseAudio
+// server (maia-fake-pulse-server: the laptop's speakers at 70 %, a monitor's HDMI sound, a
+// microphone, Firefox playing; no sound at all). What a shell
 // or a widget sees (the default output, its volume), what the models hold (no unavailable device
 // unless asked, rows changed in place), and the requests: volume (a drag: the latest value shown
 // at once and the last one kept), mute, the default device, an application's volume and move, a
@@ -7,6 +8,7 @@
 
 #include "Audio.h"
 
+#include <QFileInfo>
 #include <QProcess>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -57,6 +59,7 @@ private Q_SLOTS:
 private:
     // /tmp, short: AF_UNIX paths are limited to about 108 bytes
     QTemporaryDir m_dir{QStringLiteral("/tmp/maq-XXXXXX")};
+    QProcess m_pulse;
     QProcess m_service;
     Audio *m_audio = nullptr;
 };
@@ -67,13 +70,21 @@ void TestAudio::initTestCase()
     const QString socket = m_dir.path() + QStringLiteral("/a.sock");
     // Before the first object of the module: the connection reads it once
     qputenv("MAIA_AUDIO_SOCKET", socket.toUtf8());
+    const QString pulse = m_dir.path() + QStringLiteral("/pulse.sock");
+    m_pulse.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+    m_pulse.start(QStringLiteral(MAIA_FAKE_PULSE_SERVER), {pulse});
+    QVERIFY(m_pulse.waitForStarted());
+    QTRY_VERIFY(QFileInfo::exists(pulse));
+
+    // Nothing of the session that runs the test: its own home (libpulse's cookie), runtime dir and
+    // sound server
     QProcessEnvironment env;
     env.insert(QStringLiteral("PATH"), QStringLiteral("/usr/bin:/bin"));
     env.insert(QStringLiteral("HOME"), m_dir.path());
     env.insert(QStringLiteral("XDG_RUNTIME_DIR"), m_dir.path());
+    env.insert(QStringLiteral("PULSE_SERVER"), QStringLiteral("unix:") + pulse);
     env.insert(QStringLiteral("MAIA_AUDIO_SOCKET"), socket);
     env.insert(QStringLiteral("MAIA_AUDIO_SETTINGS"), m_dir.path() + QStringLiteral("/maia-audio-service.json"));
-    env.insert(QStringLiteral("MAIA_AUDIO_BACKEND"), QStringLiteral("fake"));
     m_service.setProcessEnvironment(env);
     m_service.setProcessChannelMode(QProcess::ForwardedErrorChannel);
     m_service.start(QStringLiteral(MAIA_AUDIO_SERVICE), {});
@@ -190,9 +201,11 @@ void TestAudio::overAmplification()
 
 void TestAudio::cleanupTestCase()
 {
-    if (m_service.state() != QProcess::NotRunning) {
-        m_service.terminate();
-        m_service.waitForFinished(3000);
+    for (QProcess *process : {&m_service, &m_pulse}) {
+        if (process->state() != QProcess::NotRunning) {
+            process->terminate();
+            process->waitForFinished(3000);
+        }
     }
 }
 

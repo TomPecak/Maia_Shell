@@ -1,45 +1,39 @@
-//! A connection to the sound server over the PulseAudio protocol (pipewire-pulse, or PulseAudio).
+//! A connection to the sound server through libpulse (the PulseAudio client library GNOME, KDE and
+//! nearly every application use; pipewire-pulse or PulseAudio on the other side), with the
+//! libpulse-binding crate: no unsafe code here.
 //!
-//! The protocol's encoding is the `pulseaudio` crate's; the connection is ours, on tokio: requests
-//! are written as they come and each waits for its own reply only, while the replies and the
-//! server's events are read as they come (the crate's own client runs a thread of its own and knows
-//! neither volumes, streams nor events).
+//! libpulse runs its own event loop in a thread of its own (the threaded main loop); its callbacks
+//! run there and only send owned copies (model.rs) through channels. This thread owns the context
+//! and the loop: a request takes the loop's lock just to start an operation (microseconds; the
+//! loop holds it only while it runs a callback), then awaits its answer.
 //!
-//! A message is a 20-byte descriptor (its payload's length first) and a payload of tagged values;
-//! a control message's payload starts with its command and its sequence number (`L` and a u32
-//! each), which is all the reader needs to hand a reply to its request.
+//! ```text
+//!   tokio thread                         libpulse thread
+//!   request() ─ lock, start, unlock ──►  protocol
+//!   await ◄──────────── oneshot ───────  callback: the answer, copied
+//!   events ◄─────────── channel ───────  subscription and state callbacks
+//! ```
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::ffi::CString;
+use std::cell::RefCell;
 use std::fmt;
-use std::io::{self, Cursor};
-use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use pulseaudio::protocol::{self, Command, CommandReply};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
-use tokio::net::UnixStream;
-use tokio::sync::{mpsc, oneshot};
+use libpulse_binding as pa;
+use pa::callbacks::ListResult;
+use pa::context::subscribe::{Facility as PaFacility, InterestMaskSet, Operation as PaOperation};
+use pa::context::{Context, FlagSet, State};
+use pa::mainloop::threaded::Mainloop;
+use pa::proplist::Proplist;
+use pa::volume::{ChannelVolumes, Volume};
+use tokio::sync::{mpsc, oneshot, watch};
 
-/// A whole message: its descriptor and its payload
-pub type Frame = Vec<u8>;
-
-/// Larger messages are not the server's (a list of every device is a few kB)
-const MAX_PAYLOAD: usize = 16 * 1024 * 1024;
-const TAG_ERROR: u32 = 0;
-const TAG_REPLY: u32 = 2;
-const TAG_SUBSCRIBE_EVENT: u32 = 66;
-/// A control message's channel (audio data has a stream's)
-const CONTROL: u32 = u32::MAX;
+use crate::model::{Availability, Port, Profile, Props, RawCard, RawDevice, RawServer, RawStream};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PulseError {
-    /// The server refused (its error, for logs)
+    /// The server refused, or the object is gone (its words, for logs)
     Server(String),
-    /// A message that could not be read or written
-    Protocol(String),
-    /// The connection is gone
+    /// The connection is gone, or could not be made
     Closed,
 }
 
@@ -47,7 +41,6 @@ impl fmt::Display for PulseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             PulseError::Server(message) => write!(f, "the sound server refused: {message}"),
-            PulseError::Protocol(message) => write!(f, "sound server protocol: {message}"),
             PulseError::Closed => write!(f, "the sound server connection is gone"),
         }
     }
@@ -55,197 +48,453 @@ impl fmt::Display for PulseError {
 
 impl std::error::Error for PulseError {}
 
-impl From<protocol::ProtocolError> for PulseError {
-    fn from(error: protocol::ProtocolError) -> Self {
-        match error {
-            protocol::ProtocolError::ServerError(error) => PulseError::Server(format!("{error:?}")),
-            error => PulseError::Protocol(error.to_string()),
-        }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Facility {
+    Sink,
+    Source,
+    Stream,
+    Card,
+    Server,
+}
+
+/// A change the server tells of
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    Changed { facility: Facility, index: u32, removed: bool },
+    /// The connection is gone
+    Gone,
+}
+
+/// The properties model.rs reads
+const PROPS: &[&str] = &[
+    "device.bus",
+    "device.form_factor",
+    "device.icon_name",
+    "device.product.name",
+    "device.description",
+    "application.name",
+    "application.id",
+    "application.icon_name",
+    "application.process.binary",
+    "media.name",
+    "media.role",
+];
+
+fn props(list: &Proplist) -> Props {
+    PROPS.iter().filter_map(|key| list.get_str(key).map(|value| (key.to_string(), value))).collect()
+}
+
+fn text(value: &Option<std::borrow::Cow<'_, str>>) -> String {
+    value.as_deref().unwrap_or_default().to_string()
+}
+
+fn volume(volume: &ChannelVolumes) -> Vec<u32> {
+    volume.get().iter().map(|v| v.0).collect()
+}
+
+fn channel_volumes(values: &[u32]) -> ChannelVolumes {
+    let mut volume = ChannelVolumes::default();
+    volume.set_len(values.len().clamp(1, 32) as u8);
+    for (slot, value) in volume.get_mut().iter_mut().zip(values) {
+        *slot = Volume(*value);
+    }
+    volume
+}
+
+fn availability(available: pa::def::PortAvailable) -> Availability {
+    match available {
+        pa::def::PortAvailable::No => Availability::No,
+        pa::def::PortAvailable::Yes => Availability::Yes,
+        _ => Availability::Unknown,
     }
 }
 
-/// The server's socket: $PULSE_SERVER (unix:…), else $XDG_RUNTIME_DIR/pulse/native
-pub fn socket_path() -> Option<PathBuf> {
-    if let Some(path) = std::env::var("PULSE_SERVER").ok().and_then(|s| s.strip_prefix("unix:").map(PathBuf::from)) {
-        return Some(path);
-    }
-    std::env::var_os("XDG_RUNTIME_DIR").map(|dir| PathBuf::from(dir).join("pulse").join("native"))
+macro_rules! port {
+    ($p:expr) => {
+        Port { name: text(&$p.name), description: text(&$p.description), available: availability($p.available) }
+    };
 }
 
-/// The cookie PulseAudio asks for ($PULSE_COOKIE, ~/.config/pulse/cookie); pipewire-pulse asks
-/// for none
-async fn cookie() -> Vec<u8> {
-    let path = std::env::var_os("PULSE_COOKIE").map(PathBuf::from).or_else(|| {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-            .map(|config| config.join("pulse").join("cookie"))
-    });
-    match path {
-        Some(path) => tokio::fs::read(path).await.unwrap_or_default(),
-        None => Vec::new(),
+fn sink(info: &pa::context::introspect::SinkInfo<'_>) -> RawDevice {
+    RawDevice {
+        index: info.index,
+        name: text(&info.name),
+        description: text(&info.description),
+        props: props(&info.proplist),
+        ports: info.ports.iter().map(|p| port!(p)).collect(),
+        active_port: info.active_port.as_ref().map(|p| text(&p.name)),
+        volume: volume(&info.volume),
+        muted: info.mute,
+        card: info.card,
+        monitor_of: None,
     }
 }
 
-/// The command and the sequence number at the head of a control message's payload
-fn head(frame: &[u8]) -> Option<(u32, u32)> {
-    let payload = frame.get(protocol::DESCRIPTOR_SIZE..)?;
-    if payload.len() < 10 || payload[0] != b'L' || payload[5] != b'L' {
-        return None;
-    }
-    let tag = u32::from_be_bytes(payload[1..5].try_into().ok()?);
-    let seq = u32::from_be_bytes(payload[6..10].try_into().ok()?);
-    Some((tag, seq))
-}
-
-fn channel(frame: &[u8]) -> u32 {
-    frame.get(4..8).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes).unwrap_or(CONTROL)
-}
-
-/// One whole message from the socket
-pub async fn read_frame(reader: &mut (impl AsyncRead + Unpin)) -> io::Result<Frame> {
-    let mut frame = vec![0u8; protocol::DESCRIPTOR_SIZE];
-    reader.read_exact(&mut frame).await?;
-    let length = u32::from_be_bytes([frame[0], frame[1], frame[2], frame[3]]) as usize;
-    if length > MAX_PAYLOAD {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("a message of {length} bytes")));
-    }
-    frame.resize(protocol::DESCRIPTOR_SIZE + length, 0);
-    reader.read_exact(&mut frame[protocol::DESCRIPTOR_SIZE..]).await?;
-    Ok(frame)
-}
-
-pub fn encode(seq: u32, command: &Command, version: u16) -> Result<Frame, PulseError> {
-    let mut frame = Vec::new();
-    protocol::write_command_message(&mut frame, seq, command, version)?;
-    Ok(frame)
-}
-
-/// A reply's payload, or the server's error
-fn decode<T: CommandReply>(frame: &[u8], version: u16) -> Result<T, PulseError> {
-    Ok(protocol::read_reply_message::<T>(&mut Cursor::new(frame), version)?.1)
-}
-
-/// A reply with no payload (an acknowledgement), or the server's error
-fn status(frame: &[u8]) -> Result<(), PulseError> {
-    match head(frame) {
-        Some((TAG_REPLY, _)) => Ok(()),
-        Some((TAG_ERROR, _)) => {
-            let payload = &frame[protocol::DESCRIPTOR_SIZE..];
-            let code = payload.get(11..15).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes).unwrap_or(0);
-            Err(PulseError::Server(format!("error {code}")))
-        }
-        _ => Err(PulseError::Protocol("not a reply".into())),
+fn source(info: &pa::context::introspect::SourceInfo<'_>) -> RawDevice {
+    RawDevice {
+        index: info.index,
+        name: text(&info.name),
+        description: text(&info.description),
+        props: props(&info.proplist),
+        ports: info.ports.iter().map(|p| port!(p)).collect(),
+        active_port: info.active_port.as_ref().map(|p| text(&p.name)),
+        volume: volume(&info.volume),
+        muted: info.mute,
+        card: info.card,
+        monitor_of: info.monitor_of_sink,
     }
 }
 
-/// A request on the socket before the connection runs (the handshake)
-async fn roundtrip<T: CommandReply>(stream: &mut UnixStream, seq: u32, command: &Command, version: u16) -> Result<T, PulseError> {
-    stream.write_all(&encode(seq, command, version)?).await.map_err(|_| PulseError::Closed)?;
-    let frame = read_frame(stream).await.map_err(|_| PulseError::Closed)?;
-    decode(&frame, version)
+fn stream(info: &pa::context::introspect::SinkInputInfo<'_>) -> RawStream {
+    RawStream {
+        index: info.index,
+        name: text(&info.name),
+        sink: info.sink,
+        volume: volume(&info.volume),
+        muted: info.mute,
+        corked: info.corked,
+        props: props(&info.proplist),
+    }
+}
+
+fn card(info: &pa::context::introspect::CardInfo<'_>) -> RawCard {
+    RawCard {
+        index: info.index,
+        name: text(&info.name),
+        props: props(&info.proplist),
+        profiles: info
+            .profiles
+            .iter()
+            .map(|p| Profile {
+                name: text(&p.name),
+                description: Some(text(&p.description)).filter(|d| !d.is_empty()).unwrap_or_else(|| text(&p.name)),
+                available: p.available,
+            })
+            .collect(),
+        active_profile: info.active_profile.as_ref().map(|p| text(&p.name)),
+    }
+}
+
+/// A list's callback: the items copied, sent whole at its end
+macro_rules! listing {
+    ($connection:expr, $info:ident, |$introspect:ident, $callback:ident| $start:expr, $convert:expr) => {{
+        let (sender, answer) = oneshot::channel();
+        let mut sender = Some(sender);
+        let mut items = Vec::new();
+        let $callback = move |result: ListResult<&pa::context::introspect::$info<'_>>| match result {
+            ListResult::Item(info) => items.push($convert(info)),
+            ListResult::End => {
+                if let Some(sender) = sender.take() {
+                    let _ = sender.send(Ok(std::mem::take(&mut items)));
+                }
+            }
+            ListResult::Error => {
+                if let Some(sender) = sender.take() {
+                    let _ = sender.send(Err(PulseError::Server("no such object".into())));
+                }
+            }
+        };
+        $connection.with(|context| {
+            let $introspect = context.introspect();
+            $start;
+        })?;
+        $connection.wait(answer).await?
+    }};
+}
+
+/// An operation's callback that tells whether it worked
+fn done() -> (impl FnMut(bool) + 'static, oneshot::Receiver<bool>) {
+    let (sender, answer) = oneshot::channel();
+    let mut sender = Some(sender);
+    (
+        move |ok: bool| {
+            if let Some(sender) = sender.take() {
+                let _ = sender.send(ok);
+            }
+        },
+        answer,
+    )
 }
 
 struct Inner {
-    version: u16,
-    next_seq: Cell<u32>,
-    pending: RefCell<HashMap<u32, oneshot::Sender<Frame>>>,
-    writer: mpsc::UnboundedSender<Frame>,
+    mainloop: RefCell<Mainloop>,
+    context: RefCell<Context>,
+    /// True once the connection is lost: every answer still awaited is Closed (libpulse calls no
+    /// callback of an operation the lost connection took with it)
+    gone: watch::Receiver<bool>,
 }
 
-/// A connection; clones share it. Gone when the server goes: requests answer Closed, and the
-/// events' channel ends.
+impl Drop for Inner {
+    fn drop(&mut self) {
+        let mainloop = self.mainloop.get_mut();
+        mainloop.lock();
+        self.context.get_mut().disconnect();
+        mainloop.unlock();
+        mainloop.stop();
+    }
+}
+
+/// A connection; clones share it (in this thread). Gone when the server goes: the events' channel
+/// says Gone, and requests answer Closed.
 #[derive(Clone)]
 pub struct Connection {
     inner: Rc<Inner>,
 }
 
 impl Connection {
-    /// Connects, introduces itself as `name` and subscribes to every change of devices, streams,
-    /// cards and the server; the changes come through the returned channel. In a LocalSet.
-    pub async fn connect(path: &Path, name: &str) -> Result<(Connection, mpsc::UnboundedReceiver<protocol::SubscriptionEvent>), PulseError> {
-        let mut stream = UnixStream::connect(path).await.map_err(|_| PulseError::Closed)?;
-        let auth = protocol::AuthParams { version: protocol::MAX_VERSION, supports_shm: false, supports_memfd: false, cookie: cookie().await };
-        let reply: protocol::AuthReply = roundtrip(&mut stream, 0, &Command::Auth(auth), protocol::MAX_VERSION).await?;
-        let version = reply.version.min(protocol::MAX_VERSION);
-        let mut props = protocol::Props::new();
-        props.set(protocol::Prop::ApplicationName, CString::new(name).unwrap_or_default());
-        props.set(protocol::Prop::ApplicationProcessId, CString::new(std::process::id().to_string()).unwrap_or_default());
-        let _: protocol::SetClientNameReply = roundtrip(&mut stream, 1, &Command::SetClientName(props), version).await?;
+    /// Connects to the server ($PULSE_SERVER, else the session's: libpulse's own rules), as `name`,
+    /// and subscribes to every change of devices, streams, cards and the server. In a LocalSet.
+    pub async fn connect(name: &str) -> Result<(Connection, mpsc::UnboundedReceiver<Event>), PulseError> {
+        let mut mainloop = Mainloop::new().ok_or(PulseError::Closed)?;
+        let mut proplist = Proplist::new().ok_or(PulseError::Closed)?;
+        let _ = proplist.set_str(pa::proplist::properties::APPLICATION_NAME, name);
+        let _ = proplist.set_str(pa::proplist::properties::APPLICATION_ID, "org.maia.audio");
+        let mut context = Context::new_with_proplist(&mainloop, name, &proplist).ok_or(PulseError::Closed)?;
 
-        let (mut reader, mut write_half) = stream.into_split();
-        let (writer, mut outgoing) = mpsc::unbounded_channel::<Frame>();
-        let (events_sender, events) = mpsc::unbounded_channel();
-        let inner = Rc::new(Inner { version, next_seq: Cell::new(2), pending: RefCell::new(HashMap::new()), writer });
+        // The state's changes wake this thread; it reads the state itself
+        let (states, mut state_changed) = mpsc::unbounded_channel::<()>();
+        context.set_state_callback(Some(Box::new(move || {
+            let _ = states.send(());
+        })));
+        mainloop.start().map_err(|_| PulseError::Closed)?;
+        mainloop.lock();
+        let connected = context.connect(None, FlagSet::NOAUTOSPAWN, None);
+        mainloop.unlock();
+        let (lost, gone) = watch::channel(false);
+        let inner = Rc::new(Inner { mainloop: RefCell::new(mainloop), context: RefCell::new(context), gone });
+        let connection = Connection { inner };
+        connected.map_err(|_| PulseError::Closed)?;
 
+        loop {
+            match connection.state() {
+                State::Ready => break,
+                State::Failed | State::Terminated => return Err(PulseError::Closed),
+                _ => {}
+            }
+            if state_changed.recv().await.is_none() {
+                return Err(PulseError::Closed);
+            }
+        }
+
+        // The connection lost: every answer awaited is Closed, and the events say Gone
+        let (events, received) = mpsc::unbounded_channel();
+        let watcher = connection.clone();
+        let gone_event = events.clone();
         tokio::task::spawn_local(async move {
-            while let Some(frame) = outgoing.recv().await {
-                if write_half.write_all(&frame).await.is_err() {
+            while state_changed.recv().await.is_some() {
+                if matches!(watcher.state(), State::Failed | State::Terminated) {
                     break;
                 }
             }
-        });
-        let weak = Rc::downgrade(&inner);
-        tokio::task::spawn_local(async move {
-            while let Ok(frame) = read_frame(&mut reader).await {
-                let Some(inner) = weak.upgrade() else { break };
-                if channel(&frame) != CONTROL {
-                    continue;
-                }
-                match head(&frame) {
-                    Some((TAG_REPLY | TAG_ERROR, seq)) => {
-                        if let Some(reply) = inner.pending.borrow_mut().remove(&seq) {
-                            let _ = reply.send(frame);
-                        }
-                    }
-                    Some((TAG_SUBSCRIBE_EVENT, _)) => {
-                        if let Ok((_, Command::SubscribeEvent(event))) = protocol::read_command_message(&mut Cursor::new(&frame), version) {
-                            let _ = events_sender.send(event);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            // Gone: every request waiting answers Closed, the events' channel ends
-            if let Some(inner) = weak.upgrade() {
-                inner.pending.borrow_mut().clear();
-            }
+            let _ = lost.send(true);
+            let _ = gone_event.send(Event::Gone);
         });
 
-        let connection = Connection { inner };
-        let mask = protocol::SubscriptionMask::SINK
-            | protocol::SubscriptionMask::SOURCE
-            | protocol::SubscriptionMask::SINK_INPUT
-            | protocol::SubscriptionMask::SERVER
-            | protocol::SubscriptionMask::CARD;
-        connection.ack(Command::Subscribe(mask)).await?;
-        Ok((connection, events))
+        let changes = events.clone();
+        connection.with(|context| {
+            context.set_subscribe_callback(Some(Box::new(move |facility: Option<PaFacility>, operation: Option<PaOperation>, index: u32| {
+                let facility = match facility {
+                    Some(PaFacility::Sink) => Facility::Sink,
+                    Some(PaFacility::Source) => Facility::Source,
+                    Some(PaFacility::SinkInput) => Facility::Stream,
+                    Some(PaFacility::Card) => Facility::Card,
+                    Some(PaFacility::Server) => Facility::Server,
+                    _ => return,
+                };
+                let removed = operation == Some(PaOperation::Removed);
+                let _ = changes.send(Event::Changed { facility, index, removed });
+            })));
+        })?;
+        let (callback, answer) = done();
+        connection.with(|context| {
+            let mask = InterestMaskSet::SINK | InterestMaskSet::SOURCE | InterestMaskSet::SINK_INPUT | InterestMaskSet::CARD | InterestMaskSet::SERVER;
+            context.subscribe(mask, callback);
+        })?;
+        connection.outcome(answer, "subscribing").await?;
+        drop(events);
+        Ok((connection, received))
     }
 
-    async fn send(&self, command: Command) -> Result<Frame, PulseError> {
-        let seq = self.inner.next_seq.get();
-        self.inner.next_seq.set(seq.wrapping_add(1) % (u32::MAX - 1));
-        let frame = encode(seq, &command, self.inner.version)?;
-        let (reply, answer) = oneshot::channel();
-        self.inner.pending.borrow_mut().insert(seq, reply);
-        if self.inner.writer.send(frame).is_err() {
-            self.inner.pending.borrow_mut().remove(&seq);
-            return Err(PulseError::Closed);
+    /// An answer, or Closed when the connection is lost first
+    async fn wait<T>(&self, answer: oneshot::Receiver<T>) -> Result<T, PulseError> {
+        let mut gone = self.inner.gone.clone();
+        tokio::select! {
+            answer = answer => answer.map_err(|_| PulseError::Closed),
+            _ = gone.wait_for(|lost| *lost) => Err(PulseError::Closed),
         }
-        answer.await.map_err(|_| PulseError::Closed)
     }
 
-    /// A request with a reply
-    pub async fn request<T: CommandReply>(&self, command: Command) -> Result<T, PulseError> {
-        let frame = self.send(command).await?;
-        decode(&frame, self.inner.version)
+    async fn outcome(&self, answer: oneshot::Receiver<bool>, what: &str) -> Result<(), PulseError> {
+        match self.wait(answer).await? {
+            true => Ok(()),
+            false => Err(PulseError::Server(format!("{what} refused"))),
+        }
     }
 
-    /// A request answered by an acknowledgement
-    pub async fn ack(&self, command: Command) -> Result<(), PulseError> {
-        let frame = self.send(command).await?;
-        status(&frame)
+    fn state(&self) -> State {
+        let mut mainloop = self.inner.mainloop.borrow_mut();
+        mainloop.lock();
+        let state = self.inner.context.borrow().get_state();
+        mainloop.unlock();
+        state
     }
+
+    /// Starts an operation under the loop's lock (never awaits while holding it)
+    fn with<T>(&self, start: impl FnOnce(&mut Context) -> T) -> Result<T, PulseError> {
+        let mut mainloop = self.inner.mainloop.borrow_mut();
+        mainloop.lock();
+        let mut context = self.inner.context.borrow_mut();
+        let ready = context.get_state() == State::Ready;
+        let result = ready.then(|| start(&mut context));
+        drop(context);
+        mainloop.unlock();
+        result.ok_or(PulseError::Closed)
+    }
+
+    pub async fn server(&self) -> Result<RawServer, PulseError> {
+        let (sender, answer) = oneshot::channel();
+        let mut sender = Some(sender);
+        self.with(|context| {
+            context.introspect().get_server_info(move |info| {
+                if let Some(sender) = sender.take() {
+                    let _ = sender.send(RawServer {
+                        name: text(&info.server_name),
+                        version: text(&info.server_version),
+                        default_sink: text(&info.default_sink_name),
+                        default_source: text(&info.default_source_name),
+                    });
+                }
+            });
+        })?;
+        self.wait(answer).await
+    }
+
+    pub async fn sinks(&self) -> Result<Vec<RawDevice>, PulseError> {
+        listing!(self, SinkInfo, |i, callback| i.get_sink_info_list(callback), sink)
+    }
+    pub async fn sources(&self) -> Result<Vec<RawDevice>, PulseError> {
+        listing!(self, SourceInfo, |i, callback| i.get_source_info_list(callback), source)
+    }
+    pub async fn streams(&self) -> Result<Vec<RawStream>, PulseError> {
+        listing!(self, SinkInputInfo, |i, callback| i.get_sink_input_info_list(callback), stream)
+    }
+    pub async fn cards(&self) -> Result<Vec<RawCard>, PulseError> {
+        listing!(self, CardInfo, |i, callback| i.get_card_info_list(callback), card)
+    }
+
+    /// One object by its index; None: gone
+    pub async fn sink(&self, index: u32) -> Result<Option<RawDevice>, PulseError> {
+        let found = listing!(self, SinkInfo, |i, callback| i.get_sink_info_by_index(index, callback), sink);
+        Ok(gone(found)?.and_then(first))
+    }
+    pub async fn source(&self, index: u32) -> Result<Option<RawDevice>, PulseError> {
+        let found = listing!(self, SourceInfo, |i, callback| i.get_source_info_by_index(index, callback), source);
+        Ok(gone(found)?.and_then(first))
+    }
+    pub async fn stream(&self, index: u32) -> Result<Option<RawStream>, PulseError> {
+        let found = listing!(self, SinkInputInfo, |i, callback| i.get_sink_input_info(index, callback), stream);
+        Ok(gone(found)?.and_then(first))
+    }
+    pub async fn card(&self, index: u32) -> Result<Option<RawCard>, PulseError> {
+        let found = listing!(self, CardInfo, |i, callback| i.get_card_info_by_index(index, callback), card);
+        Ok(gone(found)?.and_then(first))
+    }
+
+    pub async fn set_default_sink(&self, name: &str) -> Result<(), PulseError> {
+        let (callback, answer) = done();
+        self.with(|context| {
+            context.set_default_sink(name, callback);
+        })?;
+        self.outcome(answer, "the default output").await
+    }
+
+    pub async fn set_default_source(&self, name: &str) -> Result<(), PulseError> {
+        let (callback, answer) = done();
+        self.with(|context| {
+            context.set_default_source(name, callback);
+        })?;
+        self.outcome(answer, "the default input").await
+    }
+
+    pub async fn set_sink_volume(&self, index: u32, values: &[u32]) -> Result<(), PulseError> {
+        let (callback, answer) = done();
+        let volume = channel_volumes(values);
+        self.with(|context| {
+            context.introspect().set_sink_volume_by_index(index, &volume, Some(Box::new(callback)));
+        })?;
+        self.outcome(answer, "a volume").await
+    }
+
+    pub async fn set_source_volume(&self, index: u32, values: &[u32]) -> Result<(), PulseError> {
+        let (callback, answer) = done();
+        let volume = channel_volumes(values);
+        self.with(|context| {
+            context.introspect().set_source_volume_by_index(index, &volume, Some(Box::new(callback)));
+        })?;
+        self.outcome(answer, "a volume").await
+    }
+
+    pub async fn set_sink_mute(&self, index: u32, mute: bool) -> Result<(), PulseError> {
+        let (callback, answer) = done();
+        self.with(|context| {
+            context.introspect().set_sink_mute_by_index(index, mute, Some(Box::new(callback)));
+        })?;
+        self.outcome(answer, "muting").await
+    }
+
+    pub async fn set_source_mute(&self, index: u32, mute: bool) -> Result<(), PulseError> {
+        let (callback, answer) = done();
+        self.with(|context| {
+            context.introspect().set_source_mute_by_index(index, mute, Some(Box::new(callback)));
+        })?;
+        self.outcome(answer, "muting").await
+    }
+
+    pub async fn set_stream_volume(&self, index: u32, values: &[u32]) -> Result<(), PulseError> {
+        let (callback, answer) = done();
+        let volume = channel_volumes(values);
+        self.with(|context| {
+            context.introspect().set_sink_input_volume(index, &volume, Some(Box::new(callback)));
+        })?;
+        self.outcome(answer, "an application's volume").await
+    }
+
+    pub async fn set_stream_mute(&self, index: u32, mute: bool) -> Result<(), PulseError> {
+        let (callback, answer) = done();
+        self.with(|context| {
+            context.introspect().set_sink_input_mute(index, mute, Some(Box::new(callback)));
+        })?;
+        self.outcome(answer, "muting an application").await
+    }
+
+    pub async fn move_stream(&self, index: u32, sink: u32) -> Result<(), PulseError> {
+        let (callback, answer) = done();
+        self.with(|context| {
+            context.introspect().move_sink_input_by_index(index, sink, Some(Box::new(callback)));
+        })?;
+        self.outcome(answer, "moving an application").await
+    }
+
+    pub async fn set_card_profile(&self, index: u32, profile: &str) -> Result<(), PulseError> {
+        let (callback, answer) = done();
+        self.with(|context| {
+            context.introspect().set_card_profile_by_index(index, profile, Some(Box::new(callback)));
+        })?;
+        self.outcome(answer, "a profile").await
+    }
+}
+
+/// A server error on a lookup is the object gone
+fn gone<T>(result: Result<T, PulseError>) -> Result<Option<T>, PulseError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(PulseError::Server(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn first<T>(items: Vec<T>) -> Option<T> {
+    items.into_iter().next()
 }
 
 #[cfg(test)]
@@ -253,20 +502,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_messages_head() {
-        let frame = encode(7, &Command::GetSinkInfoList, protocol::MAX_VERSION).unwrap();
-        assert_eq!(head(&frame), Some((protocol::CommandTag::GetSinkInfoList as u32, 7)));
-        assert_eq!(channel(&frame), CONTROL);
-        assert_eq!(head(&frame[..10]), None);
+    fn volumes_go_through_libpulses_type() {
+        assert_eq!(volume(&channel_volumes(&[0x8000, 0x10000])), vec![0x8000, 0x10000]);
+        // Never an empty volume (libpulse needs a channel)
+        assert_eq!(volume(&channel_volumes(&[])).len(), 1);
     }
 
     #[test]
-    fn replies_and_errors() {
-        let mut ack = Vec::new();
-        protocol::write_ack_message(&mut ack, 3).unwrap();
-        assert_eq!(status(&ack), Ok(()));
-        let mut error = Vec::new();
-        protocol::write_error(&mut error, 3, &protocol::PulseError::NoEntity).unwrap();
-        assert!(matches!(status(&error), Err(PulseError::Server(_))));
+    fn lookups_that_fail_are_gone() {
+        assert_eq!(gone::<u32>(Err(PulseError::Server("x".into()))), Ok(None));
+        assert_eq!(gone::<u32>(Err(PulseError::Closed)), Err(PulseError::Closed));
+        assert_eq!(gone(Ok(3)), Ok(Some(3)));
     }
 }

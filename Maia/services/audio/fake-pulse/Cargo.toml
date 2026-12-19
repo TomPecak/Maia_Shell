@@ -1,0 +1,20 @@
+[package]
+name = "maia-fake-pulse"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.87"
+description = "A fake PulseAudio server for the tests of Maia's audio service (the real protocol, no sound)"
+publish = false
+
+[lib]
+name = "maia_fake_pulse"
+path = "src/lib.rs"
+
+[[bin]]
+name = "maia-fake-pulse-server"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1.54", features = ["rt", "net", "io-util", "macros", "signal", "sync"] }
+# The PulseAudio protocol's encoding (pure Rust), the server's side
+pulseaudio = "0.3.2"

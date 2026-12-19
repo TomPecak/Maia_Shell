@@ -165,8 +165,15 @@ sudo apt install -y \
     qt6-quick3d-dev
 
 sudo apt install -y \
+    libkf6config-dev \
     libkf6kcmutils-dev \
     libkf6windowsystem-dev
+
+# Layer-shell windows placed on a screen (Maia.Displays: ScreenPlacement)
+sudo apt install -y liblayershellqtinterface-dev
+
+# Sound (Maia/services/audio: libpulse, the PulseAudio client library; pipewire-pulse at run time)
+sudo apt install -y libpulse-dev
 
 sudo apt install -y \
     libwayland-dev \
