@@ -1,0 +1,600 @@
+//! The service: the sound server's side (`Hub::run`: connect, load everything, follow its events,
+//! connect again when it comes back) and the Cap'n Proto side (contract ../contract/audio.capnp).
+//!
+//! Every listener gets the whole state after a change; changes that come together (a volume being
+//! dragged, a device with its card) are sent once, after the event loop's turn. Requests that change
+//! something are done one after the other, in the order they came (a volume set, then
+//! over-amplification turned off: that volume is the one brought back to 100 %).
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::ffi::CString;
+use std::path::PathBuf;
+use std::rc::{Rc, Weak};
+use std::time::Duration;
+
+use capnp_rpc::{RpcSystem, rpc_twoparty_capnp, twoparty};
+use futures::AsyncReadExt;
+use pulseaudio::protocol::{self, Command, SubscriptionEventFacility as Facility, SubscriptionEventType as EventType};
+use tokio::sync::mpsc;
+use tokio_util::compat::TokioAsyncReadCompatExt;
+
+use crate::audio::{Audio, Target};
+use crate::audio_capnp::{self as a, audio_service, listener, subscription};
+use crate::model::{self, DeviceKind};
+use crate::pulse::{Connection, PulseError};
+use crate::store::Store;
+
+pub struct Hub {
+    audio: Audio,
+    /// Held by each request that changes something, for its whole length (fair: in order)
+    order: std::sync::Arc<tokio::sync::Mutex<()>>,
+    store: Store,
+    connection: Option<Connection>,
+    listeners: Vec<(u64, listener::Client)>,
+    next_listener: u64,
+    notify_scheduled: bool,
+}
+
+pub type HubRef = Rc<RefCell<Hub>>;
+
+/// What a request did, for its Result
+type Outcome = Result<(), (a::ErrorCode, String)>;
+
+fn failed(error: PulseError) -> (a::ErrorCode, String) {
+    match error {
+        PulseError::Closed => (a::ErrorCode::Unavailable, error.to_string()),
+        PulseError::Server(_) => (a::ErrorCode::Failed, error.to_string()),
+        PulseError::Protocol(_) => (a::ErrorCode::Failed, error.to_string()),
+    }
+}
+
+fn cstring(text: &str) -> CString {
+    CString::new(text.replace('\0', "")).unwrap_or_default()
+}
+
+impl Hub {
+    pub fn new(store: Store) -> HubRef {
+        let audio = Audio::new(store.settings.over_amplification);
+        Rc::new(RefCell::new(Hub {
+            audio,
+            order: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+            store,
+            connection: None,
+            listeners: Vec::new(),
+            next_listener: 0,
+            notify_scheduled: false,
+        }))
+    }
+
+    pub fn audio(&self) -> &Audio {
+        &self.audio
+    }
+
+    /// The sound server, for as long as the service runs: connected, followed, and connected
+    /// again when it comes back (a second, then up to ten between tries)
+    pub async fn run(hub: HubRef, socket: PathBuf) {
+        let mut wait = Duration::from_secs(1);
+        let mut reported = false;
+        loop {
+            match Connection::connect(&socket, "Maia audio service").await {
+                Ok((connection, events)) => {
+                    eprintln!("maia-audio-service: connected to {}", socket.display());
+                    wait = Duration::from_secs(1);
+                    reported = false;
+                    hub.borrow_mut().connection = Some(connection.clone());
+                    if let Err(error) = Self::follow(&hub, &connection, events).await {
+                        eprintln!("maia-audio-service: {error}");
+                    }
+                    let mut this = hub.borrow_mut();
+                    this.connection = None;
+                    this.audio.clear();
+                    drop(this);
+                    Self::changed(&hub);
+                    eprintln!("maia-audio-service: the sound server is gone");
+                }
+                Err(error) => {
+                    if !reported {
+                        eprintln!("maia-audio-service: no sound server at {} ({error}); trying again", socket.display());
+                        reported = true;
+                    }
+                }
+            }
+            tokio::time::sleep(wait).await;
+            wait = (wait * 2).min(Duration::from_secs(10));
+        }
+    }
+
+    /// Everything once, then every change, until the connection ends
+    async fn follow(hub: &HubRef, c: &Connection, mut events: mpsc::UnboundedReceiver<protocol::SubscriptionEvent>) -> Result<(), PulseError> {
+        let server: protocol::ServerInfo = c.request(Command::GetServerInfo).await?;
+        let cards: protocol::CardInfoList = c.request(Command::GetCardInfoList).await?;
+        let sinks: protocol::SinkInfoList = c.request(Command::GetSinkInfoList).await?;
+        let sources: protocol::SourceInfoList = c.request(Command::GetSourceInfoList).await?;
+        let streams: protocol::SinkInputInfoList = c.request(Command::GetSinkInputInfoList).await?;
+        {
+            let mut this = hub.borrow_mut();
+            this.audio.set_server(&server);
+            cards.into_iter().for_each(|i| this.audio.set_card(i));
+            sinks.into_iter().for_each(|i| this.audio.set_sink(i));
+            sources.into_iter().for_each(|i| this.audio.set_source(i));
+            streams.into_iter().for_each(|i| this.audio.set_stream(i));
+        }
+        Self::changed(hub);
+
+        while let Some(first) = events.recv().await {
+            // Every event already waiting, each object once (its last event counts)
+            let mut batch = vec![first];
+            while let Ok(event) = events.try_recv() {
+                batch.push(event);
+            }
+            let mut seen = BTreeSet::new();
+            for event in batch.into_iter().rev() {
+                let key = (event.event_facility as u32, event.index);
+                if seen.insert(key) {
+                    Self::refresh(hub, c, &event).await?;
+                }
+            }
+            Self::changed(hub);
+        }
+        Ok(())
+    }
+
+    /// One object as the server has it now (gone: dropped)
+    async fn refresh(hub: &HubRef, c: &Connection, event: &protocol::SubscriptionEvent) -> Result<(), PulseError> {
+        let removed = event.event_type == EventType::Removed;
+        let Some(index) = event.index else {
+            return Ok(());
+        };
+        // A server error (no such object any more) is a removal
+        fn gone<T>(result: Result<T, PulseError>) -> Result<Option<T>, PulseError> {
+            match result {
+                Ok(value) => Ok(Some(value)),
+                Err(PulseError::Server(_)) => Ok(None),
+                Err(error) => Err(error),
+            }
+        }
+        match event.event_facility {
+            Facility::Server => {
+                let server: protocol::ServerInfo = c.request(Command::GetServerInfo).await?;
+                hub.borrow_mut().audio.set_server(&server);
+            }
+            Facility::Sink => {
+                let info = if removed { None } else { gone(c.request(Command::GetSinkInfo(protocol::GetSinkInfo { index: Some(index), name: None })).await)? };
+                let mut this = hub.borrow_mut();
+                match info {
+                    Some(info) => this.audio.set_sink(info),
+                    None => this.audio.remove_sink(index),
+                }
+            }
+            Facility::Source => {
+                let info = if removed { None } else { gone(c.request(Command::GetSourceInfo(protocol::GetSourceInfo { index: Some(index), name: None })).await)? };
+                let mut this = hub.borrow_mut();
+                match info {
+                    Some(info) => this.audio.set_source(info),
+                    None => this.audio.remove_source(index),
+                }
+            }
+            Facility::SinkInput => {
+                let info = if removed { None } else { gone(c.request(Command::GetSinkInputInfo(index)).await)? };
+                let mut this = hub.borrow_mut();
+                match info {
+                    Some(info) => this.audio.set_stream(info),
+                    None => this.audio.remove_stream(index),
+                }
+            }
+            Facility::Card => {
+                let info = if removed { None } else { gone(c.request(Command::GetCardInfo(protocol::GetCardInfo { index: Some(index), name: None })).await)? };
+                let mut this = hub.borrow_mut();
+                match info {
+                    Some(info) => this.audio.set_card(info),
+                    None => this.audio.remove_card(index),
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The state changed: every listener gets it, once per turn of the event loop
+    pub fn changed(hub: &HubRef) {
+        if std::mem::replace(&mut hub.borrow_mut().notify_scheduled, true) {
+            return;
+        }
+        let hub = hub.clone();
+        tokio::task::spawn_local(async move {
+            tokio::task::yield_now().await;
+            hub.borrow_mut().notify_scheduled = false;
+            let this = hub.borrow();
+            for (_, listener) in &this.listeners {
+                let mut request = listener.changed_request();
+                write_state(request.get().init_state(), &this.audio);
+                tokio::task::spawn_local(async move {
+                    let _ = request.send().promise.await;
+                });
+            }
+        });
+    }
+
+    fn add_listener(hub: &HubRef, listener: listener::Client) -> u64 {
+        let mut this = hub.borrow_mut();
+        let id = this.next_listener;
+        this.next_listener += 1;
+        let mut request = listener.changed_request();
+        write_state(request.get().init_state(), &this.audio);
+        tokio::task::spawn_local(async move {
+            let _ = request.send().promise.await;
+        });
+        this.listeners.push((id, listener));
+        id
+    }
+
+    /// The turn of a request that changes something: after the ones that came before it
+    pub async fn turn(hub: &HubRef) -> tokio::sync::OwnedMutexGuard<()> {
+        let order = hub.borrow().order.clone();
+        order.lock_owned().await
+    }
+
+    fn connection(hub: &HubRef) -> Result<Connection, (a::ErrorCode, String)> {
+        hub.borrow().connection.clone().ok_or((a::ErrorCode::Unavailable, "no sound server".into()))
+    }
+
+    /// A command the server acknowledges
+    async fn ack(hub: &HubRef, command: Command) -> Outcome {
+        let connection = Self::connection(hub)?;
+        connection.ack(command).await.map_err(failed)
+    }
+
+    pub async fn set_default(hub: &HubRef, id: &str) -> Outcome {
+        let command = match hub.borrow().audio.device(id) {
+            Some(Target::Output(_)) => Command::SetDefaultSink(cstring(id)),
+            Some(Target::Input(_)) => Command::SetDefaultSource(cstring(id)),
+            None => return Err((a::ErrorCode::NotFound, format!("no device {id}"))),
+        };
+        Self::ack(hub, command).await
+    }
+
+    fn volume_command(hub: &HubRef, id: &str, volume: f32) -> Result<Command, (a::ErrorCode, String)> {
+        if !volume.is_finite() || volume < 0.0 {
+            return Err((a::ErrorCode::InvalidArgument, format!("volume {volume}")));
+        }
+        let this = hub.borrow();
+        let volume = volume.min(this.audio.max_volume());
+        match this.audio.device(id) {
+            Some(Target::Output(s)) => Ok(Command::SetSinkVolume(protocol::SetDeviceVolumeParams {
+                device_index: Some(s.index),
+                device_name: None,
+                volume: model::scaled(&s.cvolume, s.channel_map.num_channels(), volume),
+            })),
+            Some(Target::Input(s)) => Ok(Command::SetSourceVolume(protocol::SetDeviceVolumeParams {
+                device_index: Some(s.index),
+                device_name: None,
+                volume: model::scaled(&s.cvolume, s.channel_map.num_channels(), volume),
+            })),
+            None => Err((a::ErrorCode::NotFound, format!("no device {id}"))),
+        }
+    }
+
+    pub async fn set_volume(hub: &HubRef, id: &str, volume: f32) -> Outcome {
+        let command = Self::volume_command(hub, id, volume)?;
+        let took = command.clone();
+        Self::ack(hub, command).await?;
+        // Taken: known at once (its event follows), so a request after this one sees it
+        let mut this = hub.borrow_mut();
+        match took {
+            Command::SetSinkVolume(p) => this.audio.took_sink_volume(p.device_index.unwrap_or(u32::MAX), p.volume),
+            Command::SetSourceVolume(p) => this.audio.took_source_volume(p.device_index.unwrap_or(u32::MAX), p.volume),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub async fn set_muted(hub: &HubRef, id: &str, muted: bool) -> Outcome {
+        let command = match hub.borrow().audio.device(id) {
+            Some(Target::Output(s)) => Command::SetSinkMute(protocol::SetDeviceMuteParams { device_index: Some(s.index), device_name: None, mute: muted }),
+            Some(Target::Input(s)) => Command::SetSourceMute(protocol::SetDeviceMuteParams { device_index: Some(s.index), device_name: None, mute: muted }),
+            None => return Err((a::ErrorCode::NotFound, format!("no device {id}"))),
+        };
+        Self::ack(hub, command).await
+    }
+
+    /// The default output a step up or down (raised: unmuted); its new volume
+    pub async fn step_volume(hub: &HubRef, steps: i8) -> Result<f32, (a::ErrorCode, String)> {
+        let (id, volume, muted) = {
+            let this = hub.borrow();
+            let sink = this.audio.default_output().ok_or((a::ErrorCode::NotFound, "no default output".to_string()))?;
+            (model::text(&sink.name), this.audio.stepped(steps).unwrap_or(0.0), sink.muted)
+        };
+        Self::set_volume(hub, &id, volume).await?;
+        if steps > 0 && muted {
+            Self::set_muted(hub, &id, false).await?;
+        }
+        Ok(volume)
+    }
+
+    pub async fn set_stream_volume(hub: &HubRef, id: u32, volume: f32) -> Outcome {
+        if !volume.is_finite() || volume < 0.0 {
+            return Err((a::ErrorCode::InvalidArgument, format!("volume {volume}")));
+        }
+        let command = {
+            let this = hub.borrow();
+            let stream = this.audio.stream(id).ok_or((a::ErrorCode::NotFound, format!("no stream {id}")))?;
+            Command::SetSinkInputVolume(protocol::SetStreamVolumeParams {
+                index: id,
+                volume: model::scaled(&stream.cvolume, stream.channel_map.num_channels(), volume.min(this.audio.max_volume())),
+            })
+        };
+        let took = command.clone();
+        Self::ack(hub, command).await?;
+        if let Command::SetSinkInputVolume(p) = took {
+            hub.borrow_mut().audio.took_stream_volume(p.index, p.volume);
+        }
+        Ok(())
+    }
+
+    pub async fn set_stream_muted(hub: &HubRef, id: u32, muted: bool) -> Outcome {
+        if hub.borrow().audio.stream(id).is_none() {
+            return Err((a::ErrorCode::NotFound, format!("no stream {id}")));
+        }
+        Self::ack(hub, Command::SetSinkInputMute(protocol::SetStreamMuteParams { index: id, mute: muted })).await
+    }
+
+    pub async fn move_stream(hub: &HubRef, id: u32, device: &str) -> Outcome {
+        let command = {
+            let this = hub.borrow();
+            if this.audio.stream(id).is_none() {
+                return Err((a::ErrorCode::NotFound, format!("no stream {id}")));
+            }
+            let Some(Target::Output(sink)) = this.audio.device(device) else {
+                return Err((a::ErrorCode::NotFound, format!("no output {device}")));
+            };
+            Command::MoveSinkInput(protocol::MoveStreamParams { index: Some(id), device_index: Some(sink.index), device_name: None })
+        };
+        Self::ack(hub, command).await
+    }
+
+    pub async fn set_profile(hub: &HubRef, card: &str, profile: &str) -> Outcome {
+        let command = {
+            let this = hub.borrow();
+            let info = this.audio.card(card).ok_or((a::ErrorCode::NotFound, format!("no card {card}")))?;
+            if !info.profiles.iter().any(|p| p.name.to_bytes() == profile.as_bytes()) {
+                return Err((a::ErrorCode::InvalidArgument, format!("{card} has no profile {profile}")));
+            }
+            Command::SetCardProfile(protocol::SetCardProfileParams { card_index: Some(info.index), card_name: None, profile_name: cstring(profile) })
+        };
+        Self::ack(hub, command).await
+    }
+
+    /// Louder than 100 % allowed or not; not: every volume over 100 % back to 100 %
+    pub async fn set_over_amplification(hub: &HubRef, enabled: bool) -> Outcome {
+        let (devices, streams) = {
+            let mut this = hub.borrow_mut();
+            this.audio.over_amplification = enabled;
+            this.store.settings.over_amplification = enabled;
+            this.store.save();
+            if enabled { (Vec::new(), Vec::new()) } else { this.audio.too_loud() }
+        };
+        Self::changed(hub);
+        for id in devices {
+            Self::set_volume(hub, &id, 1.0).await?;
+        }
+        for id in streams {
+            Self::set_stream_volume(hub, id, 1.0).await?;
+        }
+        Ok(())
+    }
+}
+
+fn kind_to(kind: DeviceKind) -> a::DeviceKind {
+    match kind {
+        DeviceKind::Speakers => a::DeviceKind::Speakers,
+        DeviceKind::Headphones => a::DeviceKind::Headphones,
+        DeviceKind::Headset => a::DeviceKind::Headset,
+        DeviceKind::Hdmi => a::DeviceKind::Hdmi,
+        DeviceKind::Usb => a::DeviceKind::Usb,
+        DeviceKind::Bluetooth => a::DeviceKind::Bluetooth,
+        DeviceKind::Microphone => a::DeviceKind::Microphone,
+        DeviceKind::LineIn => a::DeviceKind::LineIn,
+        DeviceKind::Other => a::DeviceKind::Other,
+    }
+}
+
+fn write_devices(mut list: capnp::struct_list::Builder<a::device::Owned>, devices: &[model::Device]) {
+    for (i, d) in devices.iter().enumerate() {
+        let mut b = list.reborrow().get(i as u32);
+        b.set_id(&d.id);
+        b.set_name(&d.name);
+        b.set_origin(&d.origin);
+        b.set_kind(kind_to(d.kind));
+        b.set_available(d.available);
+        b.set_volume(d.volume);
+        b.set_muted(d.muted);
+        b.set_is_default(d.is_default);
+        b.set_card(&d.card);
+    }
+}
+
+pub fn write_state(mut b: a::state::Builder, audio: &Audio) {
+    b.set_available(audio.available);
+    b.set_server(&audio.server);
+    b.set_max_volume(audio.max_volume());
+    b.set_over_amplification(audio.over_amplification);
+    let outputs = audio.outputs();
+    write_devices(b.reborrow().init_outputs(outputs.len() as u32), &outputs);
+    let inputs = audio.inputs();
+    write_devices(b.reborrow().init_inputs(inputs.len() as u32), &inputs);
+    let streams = audio.streams();
+    let mut list = b.reborrow().init_streams(streams.len() as u32);
+    for (i, s) in streams.iter().enumerate() {
+        let mut sb = list.reborrow().get(i as u32);
+        sb.set_id(s.id);
+        sb.set_app_name(&s.app_name);
+        sb.set_app_id(&s.app_id);
+        sb.set_icon_name(&s.icon_name);
+        sb.set_binary(&s.binary);
+        sb.set_title(&s.title);
+        sb.set_device(&s.device);
+        sb.set_volume(s.volume);
+        sb.set_muted(s.muted);
+        sb.set_paused(s.paused);
+    }
+    let cards = audio.cards();
+    let mut list = b.init_cards(cards.len() as u32);
+    for (i, c) in cards.iter().enumerate() {
+        let mut cb = list.reborrow().get(i as u32);
+        cb.set_name(&c.name);
+        cb.set_description(&c.description);
+        cb.set_active_profile(&c.active_profile);
+        let mut profiles = cb.init_profiles(c.profiles.len() as u32);
+        for (j, p) in c.profiles.iter().enumerate() {
+            let mut pb = profiles.reborrow().get(j as u32);
+            pb.set_name(&p.name);
+            pb.set_description(&p.description);
+            pb.set_available(p.available);
+        }
+    }
+}
+
+fn set_result(mut b: a::result::Builder, outcome: Outcome) {
+    match outcome {
+        Ok(()) => b.set_error(a::ErrorCode::None),
+        Err((code, message)) => {
+            b.set_error(code);
+            b.set_message(&message);
+        }
+    }
+}
+
+struct SubscriptionImpl {
+    hub: Weak<RefCell<Hub>>,
+    id: u64,
+}
+
+impl Drop for SubscriptionImpl {
+    fn drop(&mut self) {
+        if let Some(hub) = self.hub.upgrade() {
+            hub.borrow_mut().listeners.retain(|(i, _)| *i != self.id);
+        }
+    }
+}
+
+impl subscription::Server for SubscriptionImpl {}
+
+pub struct AudioService {
+    hub: HubRef,
+}
+
+impl AudioService {
+    pub fn client(hub: HubRef) -> audio_service::Client {
+        capnp_rpc::new_client(AudioService { hub })
+    }
+}
+
+impl audio_service::Server for AudioService {
+    async fn info(self: Rc<Self>, _: audio_service::InfoParams, mut results: audio_service::InfoResults) -> Result<(), capnp::Error> {
+        results.get().set_service_version(env!("CARGO_PKG_VERSION"));
+        Ok(())
+    }
+
+    async fn watch(self: Rc<Self>, params: audio_service::WatchParams, mut results: audio_service::WatchResults) -> Result<(), capnp::Error> {
+        let listener = params.get()?.get_listener()?;
+        let id = Hub::add_listener(&self.hub, listener);
+        results.get().set_subscription(capnp_rpc::new_client(SubscriptionImpl { hub: Rc::downgrade(&self.hub), id }));
+        Ok(())
+    }
+
+    async fn set_default(self: Rc<Self>, params: audio_service::SetDefaultParams, mut results: audio_service::SetDefaultResults) -> Result<(), capnp::Error> {
+        let id = params.get()?.get_id()?.to_string()?;
+        let _turn = Hub::turn(&self.hub).await;
+        set_result(results.get().init_result(), Hub::set_default(&self.hub, &id).await);
+        Ok(())
+    }
+
+    async fn set_volume(self: Rc<Self>, params: audio_service::SetVolumeParams, mut results: audio_service::SetVolumeResults) -> Result<(), capnp::Error> {
+        let p = params.get()?;
+        let id = p.get_id()?.to_string()?;
+        let volume = p.get_volume();
+        let _turn = Hub::turn(&self.hub).await;
+        set_result(results.get().init_result(), Hub::set_volume(&self.hub, &id, volume).await);
+        Ok(())
+    }
+
+    async fn set_muted(self: Rc<Self>, params: audio_service::SetMutedParams, mut results: audio_service::SetMutedResults) -> Result<(), capnp::Error> {
+        let p = params.get()?;
+        let id = p.get_id()?.to_string()?;
+        let muted = p.get_muted();
+        let _turn = Hub::turn(&self.hub).await;
+        set_result(results.get().init_result(), Hub::set_muted(&self.hub, &id, muted).await);
+        Ok(())
+    }
+
+    async fn step_volume(self: Rc<Self>, params: audio_service::StepVolumeParams, mut results: audio_service::StepVolumeResults) -> Result<(), capnp::Error> {
+        let steps = params.get()?.get_steps();
+        let _turn = Hub::turn(&self.hub).await;
+        let outcome = Hub::step_volume(&self.hub, steps).await;
+        let mut b = results.get();
+        if let Ok(volume) = outcome {
+            b.set_volume(volume);
+        }
+        set_result(b.init_result(), outcome.map(|_| ()));
+        Ok(())
+    }
+
+    async fn set_stream_volume(self: Rc<Self>, params: audio_service::SetStreamVolumeParams, mut results: audio_service::SetStreamVolumeResults) -> Result<(), capnp::Error> {
+        let (id, volume) = (params.get()?.get_id(), params.get()?.get_volume());
+        let _turn = Hub::turn(&self.hub).await;
+        set_result(results.get().init_result(), Hub::set_stream_volume(&self.hub, id, volume).await);
+        Ok(())
+    }
+
+    async fn set_stream_muted(self: Rc<Self>, params: audio_service::SetStreamMutedParams, mut results: audio_service::SetStreamMutedResults) -> Result<(), capnp::Error> {
+        let (id, muted) = (params.get()?.get_id(), params.get()?.get_muted());
+        let _turn = Hub::turn(&self.hub).await;
+        set_result(results.get().init_result(), Hub::set_stream_muted(&self.hub, id, muted).await);
+        Ok(())
+    }
+
+    async fn move_stream(self: Rc<Self>, params: audio_service::MoveStreamParams, mut results: audio_service::MoveStreamResults) -> Result<(), capnp::Error> {
+        let p = params.get()?;
+        let (id, device) = (p.get_id(), p.get_device()?.to_string()?);
+        let _turn = Hub::turn(&self.hub).await;
+        set_result(results.get().init_result(), Hub::move_stream(&self.hub, id, &device).await);
+        Ok(())
+    }
+
+    async fn set_profile(self: Rc<Self>, params: audio_service::SetProfileParams, mut results: audio_service::SetProfileResults) -> Result<(), capnp::Error> {
+        let p = params.get()?;
+        let card = p.get_card()?.to_string()?;
+        let profile = p.get_profile()?.to_string()?;
+        let _turn = Hub::turn(&self.hub).await;
+        set_result(results.get().init_result(), Hub::set_profile(&self.hub, &card, &profile).await);
+        Ok(())
+    }
+
+    async fn set_over_amplification(
+        self: Rc<Self>,
+        params: audio_service::SetOverAmplificationParams,
+        mut results: audio_service::SetOverAmplificationResults,
+    ) -> Result<(), capnp::Error> {
+        let enabled = params.get()?.get_enabled();
+        let _turn = Hub::turn(&self.hub).await;
+        set_result(results.get().init_result(), Hub::set_over_amplification(&self.hub, enabled).await);
+        Ok(())
+    }
+}
+
+pub fn serve(stream: tokio::net::UnixStream, service: audio_service::Client) {
+    let (reader, writer) = stream.compat().split();
+    let network = twoparty::VatNetwork::new(
+        futures::io::BufReader::new(reader),
+        futures::io::BufWriter::new(writer),
+        rpc_twoparty_capnp::Side::Server,
+        Default::default(),
+    );
+    let rpc_system = RpcSystem::new(Box::new(network), Some(service.client));
+    tokio::task::spawn_local(async move {
+        if let Err(error) = rpc_system.await {
+            eprintln!("maia-audio-service: connection ended: {error}");
+        }
+    });
+}
