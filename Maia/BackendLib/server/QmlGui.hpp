@@ -3,7 +3,6 @@
 #include <QObject>
 #include <QQmlApplicationEngine>
 
-#include "../MAudioBackend.hpp"
 #include "../Backend.hpp"
 #include "FrontendModules.hpp"
 
@@ -29,5 +28,4 @@ private:
     FrontendModules frontendModules;
     QQmlApplicationEngine engine;
     Backend backend;
-    MAudioBackend audioBackend;
 };

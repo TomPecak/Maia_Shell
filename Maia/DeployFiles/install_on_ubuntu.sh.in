@@ -91,7 +91,6 @@ if [ "${INSTALL_PACKAGES}" = 1 ]; then
     # Sound of the kitchen timer in the Lumen frontend (QtMultimedia QML module and the alarm sound)
     sudo apt install -y qml6-module-qtmultimedia sound-theme-freedesktop
 
-    sudo apt install -y libkf6pulseaudioqt5
 else
     echo "Packages not installed (--no-packages)"
 fi

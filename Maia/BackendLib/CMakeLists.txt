@@ -23,8 +23,6 @@ ecm_setup_version(${MAIA_VERSION}
 find_package(Qt6 ${REQUIRED_QT_VERSION} REQUIRED NO_MODULE COMPONENTS Core Gui Quick DBus Concurrent Scxml)
 find_package(KF6 ${REQUIRED_KF_VERSION} REQUIRED COMPONENTS Config WindowSystem)
 
-find_package(KF6PulseAudioQt ${REQUIRED_PULSEAUDIOQT_VERSION} REQUIRED)
-
 pkg_check_modules(XCB_SHAPE REQUIRED IMPORTED_TARGET xcb-shape)
 pkg_check_modules(XCB_ICCCM REQUIRED IMPORTED_TARGET xcb-icccm)
 
@@ -48,8 +46,6 @@ qt_add_qml_module(${PROJECT_NAME}
     Backend.cpp
 
     SOURCES ShellIconTheme.hpp
-    SOURCES MAudioBackend.hpp
-    SOURCES MAudioBackend.cpp
     SOURCES ThemesModel.hpp
     SOURCES ThemesModel.cpp
     SOURCES helper/Process.hpp
@@ -88,8 +84,6 @@ qt_add_qml_module(${PROJECT_NAME}
     SOURCES client/private/ProxyWindowController.cpp
     SOURCES MProxyWindow.hpp
     SOURCES MProxyWindow.cpp
-    SOURCES audio/MPreferredDevice.hpp
-    SOURCES audio/MPreferredDevice.cpp
     SOURCES server/FrontendInfo.hpp
     SOURCES cmake_config.h.in
     SOURCES MIconItem.hpp
@@ -140,9 +134,6 @@ target_link_libraries(${PROJECT_NAME}
     PUBLIC Qt6::Scxml
     PRIVATE KF6::ConfigCore
     PRIVATE KF6::WindowSystem
-    PRIVATE KF6::PulseAudioQt
-    # PkgConfig::LIBPULSE
-    # PkgConfig::LIBPULSE_MAINLOOP
 
     PRIVATE PkgConfig::XCB_SHAPE
     PRIVATE PkgConfig::XCB_ICCCM

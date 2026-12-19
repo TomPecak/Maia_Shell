@@ -58,11 +58,13 @@ contracts (see "Principles" below).
       `X-GNOME-Autostart-enabled`, `X-KDE-autostart-condition`, the delay), skipping what KDE's units
       start and Plasma's own parts; Maia Settings › Startup Apps turns them on and off, adds and
       removes them (`Maia.Autostart`, its own socket, inotify).
-- [ ] **Sound.** Lumen has volume and mute through PulseAudioQt inside the shell. Missing: an
-      on-screen display for the volume keys (and check that the keys work at all: in Plasma,
-      plasmashell handles them), choosing the output and input device, and a sound service
-      (`maia-audio-service` on PipeWire) so every shell and Maia Settings share it. A Sound page in
-      Maia Settings.
+- [x] **Sound** (2026-12-19). `maia-audio-service` (Rust, the PulseAudio protocol to pipewire-pulse)
+      and `Maia.Audio`: outputs, inputs, the default ones, volumes, the applications that play,
+      cards' profiles, over-amplification; a device plugged in never takes the sound away (as in
+      GNOME). Maia Settings › Sound; the shells' volume controls use it (PulseAudioQt is gone from
+      the shell). Left: an on-screen display for the volume keys (and the keys themselves, through
+      the compositor's shortcuts and `stepVolume`), choosing the output in the shells' quick
+      settings, the microphone's level meter, system sounds' volume.
 - [ ] **Removable drives.** Plug in a USB stick: nothing tells you, nothing mounts it. Mount
       (UDisks2), a notification with "Open" and "Eject", safe removal from the shell.
 - [ ] **Bluetooth.** The quick settings tile is a mock-up. On/off, paired devices, connect and
@@ -137,7 +139,7 @@ The order follows what people look for most; each page on its service's QML modu
 like GNOME Settings (Ubuntu 24.04 / 26.04). Until a page exists, KDE's System Settings is the
 fallback.
 
-- [ ] Sound (with the sound service above)
+- [x] Sound (output and input devices, volumes, applications, over-amplification)
 - [ ] Bluetooth (with the Bluetooth support above)
 - [ ] Displays: resolution, scale, arrangement, night light (KWin's output management)
 - [ ] Appearance: light/dark, accent (TODO 8), fonts, icon theme, decorations

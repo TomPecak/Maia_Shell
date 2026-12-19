@@ -166,8 +166,7 @@ sudo apt install -y \
 
 sudo apt install -y \
     libkf6kcmutils-dev \
-    libkf6windowsystem-dev \
-    libkf6pulseaudioqt-dev
+    libkf6windowsystem-dev
 
 sudo apt install -y \
     libwayland-dev \

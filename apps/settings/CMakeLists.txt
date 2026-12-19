@@ -59,7 +59,7 @@ target_compile_definitions(maia-settings PRIVATE
     MAIA_FRONTENDS_DIR="${CMAKE_INSTALL_PREFIX}/frontends"
 )
 # The pages import these at run time
-maia_target_qml_imports(maia-settings Maia.Network Maia.Power Maia.Notifications.Settings Maia.Apps Maia.Autostart Maia.Displays)
+maia_target_qml_imports(maia-settings Maia.Network Maia.Power Maia.Notifications.Settings Maia.Apps Maia.Autostart Maia.Displays Maia.Audio)
 
 install(TARGETS maia-settings ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 # The program by its full path: the prefix's bin/ is not in the session's PATH, and the entry is
@@ -73,6 +73,7 @@ add_subdirectory(pages/notifications)
 add_subdirectory(pages/defaultapps)
 add_subdirectory(pages/autostart)
 add_subdirectory(pages/displays)
+add_subdirectory(pages/sound)
 
 # The frame's components on their own (tests/components/tst_*.qml), offscreen, from the sources: Lumen's
 # module through a link named after it, the services' modules in the build tree (never a running
@@ -108,10 +109,12 @@ if(BUILD_TESTING)
         get_target_property(apps_service maia-apps-service MAIA_CARGO_BINARY)
         get_target_property(session_service maia-session-service MAIA_CARGO_BINARY)
         get_target_property(displays_service maia-displays-service MAIA_CARGO_BINARY)
+        get_target_property(audio_service maia-audio-service MAIA_CARGO_BINARY)
         add_test(NAME maia-settings-pages
             COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/tests/with-apps-service.sh" "${apps_service}"
                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/with-session-service.sh" "${session_service}"
                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/with-displays-service.sh" "${displays_service}"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/with-audio-service.sh" "${audio_service}"
                     "${MAIA_QMLTESTRUNNER}" -import "${settings_test_imports}" -import "${MAIA_QML_BUILD_DIR}"
                     -input "${CMAKE_CURRENT_SOURCE_DIR}/tests/pages")
         set_tests_properties(maia-settings-pages PROPERTIES ENVIRONMENT

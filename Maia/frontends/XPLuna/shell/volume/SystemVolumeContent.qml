@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Maia.Audio
 import XPLunaFrontend
 
 TiledImage{
@@ -51,12 +52,12 @@ TiledImage{
         anchors.bottomMargin: 17
 
         from: 0
-        value: (audioBackend.prefferedOutputVolume / audioBackend.normalVolume * 100)
+        value: Audio.outputVolume * 100
         to: 100
 
 
         onMoved: {
-            audioBackend.prefferedOutputVolume = value * audioBackend.normalVolume / 100
+            Audio.setOutputVolume(value / 100)
         }
 
         background: TiledImageVertical {
@@ -135,7 +136,7 @@ TiledImage{
             hoverEnabled: true
 
             onClicked: {
-                audioBackend.prefferedOutputMuted = !audioBackend.prefferedOutputMuted;
+                Audio.setOutputMuted(!Audio.outputMuted);
             }
         }
 
@@ -150,15 +151,15 @@ TiledImage{
             // Dynamiczne przypisanie źródła obrazu
             source: {
                 if (muteMouseArea.pressed) {
-                    return audioBackend.prefferedOutputMuted
+                    return Audio.outputMuted
                         ? "../../assets/images/system_volume_dialog/mute_checkbox/mute_pressed_checked.bmp"
                         : "../../assets/images/system_volume_dialog/mute_checkbox/mute_pressed.bmp";
                 } else if (muteMouseArea.containsMouse) {
-                    return audioBackend.prefferedOutputMuted
+                    return Audio.outputMuted
                         ? "../../assets/images/system_volume_dialog/mute_checkbox/mute_hover_checked.bmp"
                         : "../../assets/images/system_volume_dialog/mute_checkbox/mute_hover.bmp";
                 } else {
-                    return audioBackend.prefferedOutputMuted
+                    return Audio.outputMuted
                         ? "../../assets/images/system_volume_dialog/mute_checkbox/mute_normal_checked.bmp"
                         : "../../assets/images/system_volume_dialog/mute_checkbox/mute_normal.bmp";
                 }
@@ -191,9 +192,9 @@ TiledImage{
         //     width: 13
         //     anchors.left: muteText.right
         //     anchors.bottom: muteText.bottom
-        //     checked: audioBackend.prefferedOutputMuted
+        //     checked: Audio.outputMuted
         //     onCheckedChanged: {
-        //         audioBackend.prefferedOutputMuted = helperMuteCheckBox.checked
+        //         Audio.setOutputMuted(helperMuteCheckBox.checked)
         //     }
         // }
 

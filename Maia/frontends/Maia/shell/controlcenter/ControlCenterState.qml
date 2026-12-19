@@ -2,6 +2,7 @@ import QtQuick
 import QtCore
 
 import Maia.Apps
+import Maia.Audio
 import Maia.Network as Network
 import Maia.Notifications.Center
 import Maia.Power
@@ -56,23 +57,23 @@ QtObject {
 
     // --- Volume ---
 
-    readonly property bool hasAudio: typeof audioBackend !== "undefined" && audioBackend !== null
-    readonly property bool muted: hasAudio && audioBackend.prefferedOutputMuted
+    // The default output (Maia.Audio, the audio service)
+    readonly property bool hasAudio: Audio.available && Audio.defaultOutput.length > 0
+    readonly property bool muted: hasAudio && Audio.outputMuted
     // 0..1 of the normal volume (100 %)
-    readonly property real volume: hasAudio && audioBackend.normalVolume > 0
-                                   ? Math.min(1, audioBackend.prefferedOutputVolume / audioBackend.normalVolume) : 0
+    readonly property real volume: hasAudio ? Math.min(1, Audio.outputVolume) : 0
 
     function setVolume(value) {
         if (!hasAudio)
             return
-        audioBackend.prefferedOutputVolume = Math.round(Math.max(0, Math.min(1, value)) * audioBackend.normalVolume)
+        Audio.setOutputVolume(Math.max(0, Math.min(1, value)))
         if (value > 0 && muted)
-            audioBackend.prefferedOutputMuted = false
+            Audio.setOutputMuted(false)
     }
 
     function toggleMuted() {
         if (hasAudio)
-            audioBackend.prefferedOutputMuted = !audioBackend.prefferedOutputMuted
+            Audio.setOutputMuted(!Audio.outputMuted)
     }
 
     readonly property string volumeIcon: muted || volume === 0 ? icon("audio-volume-muted-symbolic")

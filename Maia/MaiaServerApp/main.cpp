@@ -15,7 +15,6 @@
 #include <QtQuick3D/qquick3d.h>
 #include <QtPlugin>
 
-#include <MAudioBackend.hpp>
 #include <Backend.hpp>
 #include <ShellIconTheme.hpp>
 #include <helper/Process.hpp>
@@ -173,10 +172,6 @@ int main(int argc, char *argv[])
         engine.rootContext()->setContextProperty(QStringLiteral("HOME"), homePath);
 
         engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
-
-        //Audio backend
-        MAudioBackend audioBackend;
-        engine.rootContext()->setContextProperty(QStringLiteral("audioBackend"), &audioBackend);
 
         QObject::connect(
             &engine,

@@ -6,6 +6,7 @@ import Maia.Apps
 import Maia.Windows as Windows
 import Maia.Notifications.Center
 import Maia.Tray
+import Maia.Audio
 
 import LumenFrontend
 
@@ -423,7 +424,7 @@ Window {
                 }
                 LIcon {
                     anchors.verticalCenter: parent.verticalCenter
-                    iconName: typeof audioBackend !== "undefined" && audioBackend && audioBackend.prefferedOutputMuted
+                    iconName: Audio.outputMuted
                           ? "audio-volume-muted-symbolic" : "audio-volume-high-symbolic"
                 }
                 // A computer without a battery shows none

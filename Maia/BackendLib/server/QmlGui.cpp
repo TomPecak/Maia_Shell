@@ -42,9 +42,6 @@ void QmlGui::initQmlEngine()
 
     engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
 
-    //Audio backend
-    engine.rootContext()->setContextProperty(QStringLiteral("audioBackend"), &audioBackend);
-
     QObject::connect(
         &engine,
         &QQmlApplicationEngine::objectCreationFailed,

@@ -12,7 +12,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(QT_MAJOR_VERSION 6)
 set(REQUIRED_QT_VERSION 6.10)
 set(REQUIRED_KF_VERSION 6.24.0)
-set(REQUIRED_PULSEAUDIOQT_VERSION 1.6.0)
 
 # ==============================================================================
 # 1. ŁADOWANIE EXTRA CMAKE MODULES (ECM)

@@ -4,6 +4,7 @@ import QtQuick.Templates as T
 import org.kde.layershell 1.0 as LayerShell
 
 import Maia.Notifications.Center
+import Maia.Audio
 
 import LumenFrontend
 
@@ -27,7 +28,8 @@ FlyoutWindow {
                          (wifiPageShown ? wifiPage.implicitHeight : layout.implicitHeight) + 2 * Theme.spacingXL)
     edges: LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorRight
 
-    readonly property bool hasAudio: typeof audioBackend !== "undefined" && audioBackend !== null
+    // The default output (Maia.Audio, the audio service)
+    readonly property bool hasAudio: Audio.available && Audio.defaultOutput.length > 0
     readonly property bool wifiPageShown: Shell.quickSettingsPage === "wifi"
 
     QuickSettingsWifiPage {
@@ -150,12 +152,12 @@ FlyoutWindow {
                 padding: 0
                 enabled: quickSettings.hasAudio
                 Accessible.name: qsTr("Mute")
-                onClicked: audioBackend.prefferedOutputMuted = !audioBackend.prefferedOutputMuted
+                onClicked: Audio.setOutputMuted(!Audio.outputMuted)
                 contentItem: Item {
                     LIcon {
                         anchors.centerIn: parent
                         size: 18
-                        iconName: quickSettings.hasAudio && audioBackend.prefferedOutputMuted
+                        iconName: quickSettings.hasAudio && Audio.outputMuted
                               ? "audio-volume-muted-symbolic" : "audio-volume-high-symbolic"
                     }
                 }
@@ -164,9 +166,9 @@ FlyoutWindow {
             LSlider {
                 Layout.fillWidth: true
                 enabled: quickSettings.hasAudio
-                value: quickSettings.hasAudio && audioBackend.normalVolume > 0
-                       ? audioBackend.prefferedOutputVolume / audioBackend.normalVolume : 0
-                onMoved: audioBackend.prefferedOutputVolume = Math.round(value * audioBackend.normalVolume)
+                to: Audio.maxVolume
+                value: quickSettings.hasAudio ? Audio.outputVolume : 0
+                onMoved: Audio.setOutputVolume(value)
                 Accessible.name: qsTr("Volume")
             }
         }

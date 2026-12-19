@@ -52,6 +52,9 @@ class Audio : public QObject
     Q_PROPERTY(QString inputName READ inputName NOTIFY stateChanged)
     Q_PROPERTY(double inputVolume READ inputVolume NOTIFY stateChanged)
     Q_PROPERTY(bool inputMuted READ inputMuted NOTIFY stateChanged)
+    // Grows with every change: bindings that call profiles() or activeProfile() use it as their
+    // dependency
+    Q_PROPERTY(int revision READ revision NOTIFY stateChanged)
 
 public:
     // What a device is (the contract's DeviceKind)
@@ -80,6 +83,7 @@ public:
     QString inputName() const;
     double inputVolume() const;
     bool inputMuted() const;
+    int revision() const { return m_revision; }
 
     // Any device by its id
     Q_INVOKABLE void setDefault(const QString &id);
@@ -115,6 +119,7 @@ private:
     DevicesModel *m_outputs;
     DevicesModel *m_inputs;
     StreamsModel *m_streams;
+    int m_revision = 0;
 };
 
 } // namespace MaiaAudio

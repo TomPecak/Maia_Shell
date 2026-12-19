@@ -19,9 +19,13 @@ void DevicesModel::sync()
         if (d.available || m_showUnavailable)
             wanted.append(d);
     }
+    if (wanted == m_rows)
+        return;
     const int count = rowCount();
     const int before = defaultRow();
     syncRows(m_rows, wanted, [](const DeviceInfo &d) { return d.id; });
+    ++m_revision;
+    Q_EMIT revisionChanged();
     if (rowCount() != count)
         Q_EMIT countChanged();
     if (defaultRow() != before)
@@ -83,6 +87,18 @@ int DevicesModel::defaultRow() const
             return row;
     }
     return -1;
+}
+
+QVariantMap DevicesModel::get(int row) const
+{
+    QVariantMap map;
+    const QModelIndex at = index(row);
+    if (!at.isValid())
+        return map;
+    const auto names = roleNames();
+    for (auto it = names.cbegin(); it != names.cend(); ++it)
+        map.insert(QString::fromLatin1(it.value()), data(at, it.key()));
+    return map;
 }
 
 QString DevicesModel::idAt(int row) const

@@ -4,6 +4,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Maia.Backend
 import Maia.Session
+import Maia.Audio
 
 import GnomeFrontend
 
@@ -343,14 +344,14 @@ Rectangle {
 
         Slider{
             from: 0
-            value: (audioBackend.prefferedOutputVolume / audioBackend.normalVolume * 100)
+            value: Audio.outputVolume * 100
             to: 100
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             anchors.right: parent.right
             anchors.left: spekaerButton.right
             onMoved: {
-                audioBackend.prefferedOutputVolume = value * audioBackend.normalVolume / 100
+                Audio.setOutputVolume(value / 100)
             }
         }
 

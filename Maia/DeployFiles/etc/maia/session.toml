@@ -191,6 +191,14 @@ kind = "maia-service"
 command = ["${MAIA_POWER_SERVICE:-${MAIA_PREFIX}/libexec/maia-power-service}"]
 restart = "always"
 
+# The sound: outputs, inputs, volumes, the applications that play (pipewire-pulse, the PulseAudio
+# protocol); a device plugged in never takes the sound away by itself
+[[process]]
+name = "maia-audio-service"
+kind = "maia-service"
+command = ["${MAIA_AUDIO_SERVICE:-${MAIA_PREFIX}/libexec/maia-audio-service}"]
+restart = "always"
+
 # The applications and what opens what (desktop entries, mimeapps.list), starting them with files
 [[process]]
 name = "maia-apps-service"

@@ -10,7 +10,10 @@ Audio::Audio(QObject *parent)
 {
     auto *connection = AudioConnection::instance();
     connect(connection, &AudioConnection::connectedChanged, this, &Audio::connectedChanged);
-    connect(connection, &AudioConnection::stateChanged, this, &Audio::stateChanged);
+    connect(connection, &AudioConnection::stateChanged, this, [this] {
+        ++m_revision;
+        Q_EMIT stateChanged();
+    });
     connect(connection, &AudioConnection::requestFailed, this, &Audio::requestFailed);
 }
 

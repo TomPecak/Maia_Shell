@@ -1,0 +1,44 @@
+{
+    "id": "sound",
+    "name": "Sound",
+    "description": "Output and input devices, volumes and the applications that play",
+    "description[pl]": "Urządzenia wyjścia i wejścia, głośność i aplikacje odtwarzające dźwięk",
+    "icon": "audio-volume-high-symbolic",
+    "order": 47,
+    "main": "SoundPage.qml",
+    "formFactors": [
+        "desktop"
+    ],
+    "keywords": [
+        "sound",
+        "audio",
+        "volume",
+        "speakers",
+        "headphones",
+        "headset",
+        "microphone",
+        "output",
+        "input",
+        "mute",
+        "hdmi",
+        "bluetooth",
+        "over-amplification",
+        "applications"
+    ],
+    "keywords[pl]": [
+        "dźwięk",
+        "audio",
+        "głośność",
+        "głośniki",
+        "słuchawki",
+        "zestaw słuchawkowy",
+        "mikrofon",
+        "wyjście",
+        "wejście",
+        "wycisz",
+        "hdmi",
+        "bluetooth",
+        "wzmocnienie",
+        "aplikacje"
+    ]
+}

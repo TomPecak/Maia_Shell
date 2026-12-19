@@ -23,6 +23,8 @@ class DevicesModel : public SyncedListModel
     Q_PROPERTY(bool showUnavailable READ showUnavailable WRITE setShowUnavailable NOTIFY showUnavailableChanged)
     // The row of the default device (-1 none)
     Q_PROPERTY(int defaultRow READ defaultRow NOTIFY defaultRowChanged)
+    // Grows with every change of a row: bindings that read get() use it as their dependency
+    Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
 
 public:
     enum Role {
@@ -51,13 +53,19 @@ public:
     void setShowUnavailable(bool show);
     int defaultRow() const;
 
+    int revision() const { return m_revision; }
+
     // A device by its row (tests, delegates' helpers)
     Q_INVOKABLE QString idAt(int row) const;
+    // A row as { deviceId, name, origin, kind, available, volume, muted, isDefault, card }, e.g.
+    // for a list of choices
+    Q_INVOKABLE QVariantMap get(int row) const;
 
 Q_SIGNALS:
     void countChanged();
     void showUnavailableChanged();
     void defaultRowChanged();
+    void revisionChanged();
 
 private:
     void sync();
@@ -65,6 +73,7 @@ private:
     const Direction m_direction;
     bool m_showUnavailable = false;
     QList<DeviceInfo> m_rows;
+    int m_revision = 0;
 };
 
 } // namespace MaiaAudio
