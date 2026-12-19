@@ -47,11 +47,16 @@ class Audio : public QObject
     Q_PROPERTY(int outputKind READ outputKind NOTIFY stateChanged)
     Q_PROPERTY(double outputVolume READ outputVolume NOTIFY stateChanged)
     Q_PROPERTY(bool outputMuted READ outputMuted NOTIFY stateChanged)
+    // Its card and the usable profiles its port is in (more than one: a "Configuration" to offer)
+    Q_PROPERTY(QString outputCard READ outputCard NOTIFY stateChanged)
+    Q_PROPERTY(QStringList outputProfiles READ outputProfiles NOTIFY stateChanged)
     // The default input
     Q_PROPERTY(QString defaultInput READ defaultInput NOTIFY stateChanged)
     Q_PROPERTY(QString inputName READ inputName NOTIFY stateChanged)
     Q_PROPERTY(double inputVolume READ inputVolume NOTIFY stateChanged)
     Q_PROPERTY(bool inputMuted READ inputMuted NOTIFY stateChanged)
+    Q_PROPERTY(QString inputCard READ inputCard NOTIFY stateChanged)
+    Q_PROPERTY(QStringList inputProfiles READ inputProfiles NOTIFY stateChanged)
     // Grows with every change: bindings that call profiles() or activeProfile() use it as their
     // dependency
     Q_PROPERTY(int revision READ revision NOTIFY stateChanged)
@@ -79,13 +84,18 @@ public:
     int outputKind() const;
     double outputVolume() const;
     bool outputMuted() const;
+    QString outputCard() const;
+    QStringList outputProfiles() const;
     QString defaultInput() const;
     QString inputName() const;
     double inputVolume() const;
     bool inputMuted() const;
+    QString inputCard() const;
+    QStringList inputProfiles() const;
     int revision() const { return m_revision; }
 
-    // Any device by its id
+    // Any device by its id; a port of another profile (DevicesModel's active false) switches its
+    // card first
     Q_INVOKABLE void setDefault(const QString &id);
     Q_INVOKABLE void setVolume(const QString &id, double volume);
     Q_INVOKABLE void setMuted(const QString &id, bool muted);
@@ -101,8 +111,8 @@ public:
     Q_INVOKABLE void setStreamMuted(quint32 id, bool muted);
     Q_INVOKABLE void moveStream(quint32 id, const QString &device);
 
-    // A card's profiles ([{ name, description, available }]) and the active one
-    Q_INVOKABLE QVariantList profiles(const QString &card) const;
+    // A card's profiles ([{ name, description, available }]; `only`: those named) and the active one
+    Q_INVOKABLE QVariantList profiles(const QString &card, const QStringList &only = {}) const;
     Q_INVOKABLE QString activeProfile(const QString &card) const;
     Q_INVOKABLE void setProfile(const QString &card, const QString &profile);
 

@@ -104,6 +104,30 @@ bool Audio::outputMuted() const
     return d && d->muted;
 }
 
+QString Audio::outputCard() const
+{
+    const DeviceInfo *d = device(state().outputs);
+    return d ? d->card : QString();
+}
+
+QStringList Audio::outputProfiles() const
+{
+    const DeviceInfo *d = device(state().outputs);
+    return d ? d->profiles : QStringList();
+}
+
+QString Audio::inputCard() const
+{
+    const DeviceInfo *d = device(state().inputs);
+    return d ? d->card : QString();
+}
+
+QStringList Audio::inputProfiles() const
+{
+    const DeviceInfo *d = device(state().inputs);
+    return d ? d->profiles : QStringList();
+}
+
 QString Audio::defaultInput() const
 {
     const DeviceInfo *d = device(state().inputs);
@@ -187,14 +211,15 @@ void Audio::moveStream(quint32 id, const QString &device)
     AudioConnection::instance()->moveStream(id, device, report());
 }
 
-QVariantList Audio::profiles(const QString &card) const
+QVariantList Audio::profiles(const QString &card, const QStringList &only) const
 {
     QVariantList list;
     for (const CardInfo &c : state().cards) {
         if (c.name != card)
             continue;
         for (const ProfileInfo &p : c.profiles)
-            list.append(QVariantMap{{QStringLiteral("name"), p.name}, {QStringLiteral("description"), p.description}, {QStringLiteral("available"), p.available}});
+            if (only.isEmpty() || only.contains(p.name))
+                list.append(QVariantMap{{QStringLiteral("name"), p.name}, {QStringLiteral("description"), p.description}, {QStringLiteral("available"), p.available}});
     }
     return list;
 }

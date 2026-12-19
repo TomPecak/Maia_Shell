@@ -165,12 +165,34 @@ void TestAudio::requests()
     QTRY_VERIFY(streams->data(streams->index(0), StreamsModel::MutedRole).toBool());
     QVERIFY(near(streams->data(streams->index(0), StreamsModel::VolumeRole).toDouble(), 0.4));
 
-    // The card's profiles: the headphones' one
-    const QVariantList profiles = m_audio->profiles(Card);
-    QCOMPARE(profiles.size(), 3);
+    // The card's profiles; the speakers are in one of them (nothing to offer), the microphone in
+    // two (a "Configuration"), "off" and "pro-audio" in none
+    QCOMPARE(m_audio->profiles(Card).size(), 4);
+    QCOMPARE(m_audio->outputCard(), Card);
+    QCOMPARE(m_audio->outputProfiles(), QStringList{QStringLiteral("HiFi (HDMI1, Mic1, Speaker)")});
+    QCOMPARE(m_audio->inputProfiles().size(), 2);
+    QCOMPARE(m_audio->profiles(Card, m_audio->inputProfiles()).size(), 2);
+    // The headphones' port is there, not available (nothing in the jack): not among the outputs
+    // shown, but with showUnavailable
+    QCOMPARE(m_audio->outputs()->rowCount(), 2);
+    m_audio->outputs()->setShowUnavailable(true);
+    const int headphones = rowOf(m_audio->outputs(), DevicesModel::IdRole, QStringLiteral("port:alsa_card.pci-0000_00_1f.3:[Out] Headphones"));
+    QVERIFY(headphones >= 0);
+    QVERIFY(!m_audio->outputs()->data(m_audio->outputs()->index(headphones), DevicesModel::ActiveRole).toBool());
+    m_audio->outputs()->setShowUnavailable(false);
+
+    // The headphones' profile: the speakers go, the headphones come (the default on them), and
+    // the speakers stay there to choose, as a port of the other profile
     QCOMPARE(m_audio->activeProfile(Card), QStringLiteral("HiFi (HDMI1, Mic1, Speaker)"));
     m_audio->setProfile(Card, QStringLiteral("HiFi (HDMI1, Headphones, Mic1)"));
     QTRY_COMPARE(m_audio->activeProfile(Card), QStringLiteral("HiFi (HDMI1, Headphones, Mic1)"));
+    QTRY_COMPARE(m_audio->outputKind(), int(Audio::Headphones));
+    const QString speakerPort = QStringLiteral("port:alsa_card.pci-0000_00_1f.3:[Out] Speaker");
+    QTRY_VERIFY(rowOf(m_audio->outputs(), DevicesModel::IdRole, speakerPort) >= 0);
+    // Chosen: the card switches back, the speakers are the default again
+    m_audio->setDefault(speakerPort);
+    QTRY_COMPARE(m_audio->defaultOutput(), Speaker);
+    QCOMPARE(m_audio->activeProfile(Card), QStringLiteral("HiFi (HDMI1, Mic1, Speaker)"));
 
     // The volume keys: a step down from 100 %
     m_audio->setOutputVolume(1.0);

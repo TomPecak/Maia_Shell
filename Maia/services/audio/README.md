@@ -30,9 +30,20 @@ shell or in Maia Settings › Sound, and WirePlumber remembers the choice. Reque
 something are done in the order they come. Over-amplification (louder than 100 %, up to 150 %) is
 Maia's setting; turned off, every volume over 100 % goes back to 100 %.
 
+**Devices are ports, as in GNOME.** A sound card offers its outputs in profiles, and some laptops
+(Intel SOF) put the speakers and the headphones in two of them: "HiFi (…, Speaker)" and "HiFi (…,
+Headphones)". The service lists the devices of the card's current profile and also the ports of
+its other usable profiles (Device.active false), so the speakers stay on the list while the
+headphones' profile is on. Choosing such a port switches the card to the best profile with it
+(available, then the highest priority) and makes the device the default once the sound server has
+it (after its events, nothing polled). A device's `profiles` are the usable profiles its port is in
+("off" and "pro-audio" never are): Maia Settings offers them as "Configuration" only when there is
+more than one, as GNOME does.
+
 **Trying it.** `maia-fake-pulse-server <socket>` (fake-pulse/) is a PulseAudio server of its own:
-the real protocol (the pulseaudio crate's encoding), no sound at all, a laptop with speakers, a
-monitor's HDMI sound, a microphone and Firefox playing. Point the service at it with
+the real protocol (the pulseaudio crate's encoding), no sound at all, a laptop with speakers and a
+headphones' jack in two profiles (`plug_headphones`), a monitor's HDMI sound, a microphone and
+Firefox playing. Point the service at it with
 `PULSE_SERVER=unix:<socket>`. `cargo test` runs the model, the settings file, and the service over
 its socket, through libpulse, against that server (every request, a monitor unplugged, an
 application starting and ending, the sound server missing and then there). The tests never touch

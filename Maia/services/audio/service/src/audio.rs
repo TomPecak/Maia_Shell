@@ -2,9 +2,9 @@
 //! them (owned copies, by the server's index), the default devices, and Maia's own setting
 //! (over-amplification). Clients get it as model.rs makes it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::{self, Card, Device, RawCard, RawDevice, RawServer, RawStream, Stream};
+use crate::model::{self, Card, CardPort, Device, RawCard, RawDevice, RawServer, RawStream, Stream};
 
 /// One step of the volume keys
 pub const STEP: f32 = 0.05;
@@ -96,16 +96,73 @@ impl Audio {
         }
     }
 
-    fn card_name(&self, index: Option<u32>) -> String {
-        index.and_then(|i| self.cards.get(&i)).map(|c| c.name.clone()).unwrap_or_default()
+    /// The devices of one direction, as GNOME lists them: those of the cards' current profiles, and
+    /// the cards' ports of other profiles (the laptop's speakers while its headphones' profile is
+    /// on: chosen, the card switches back). Ports of "off" and "pro-audio" only are left out.
+    fn devices(&self, output: bool) -> Vec<Device> {
+        let default = if output { &self.default_sink } else { &self.default_source };
+        let raws: Vec<&RawDevice> = if output {
+            self.sinks.values().collect()
+        } else {
+            self.sources.values().filter(|s| s.monitor_of.is_none()).collect()
+        };
+        let mut covered = BTreeSet::new();
+        let mut list = Vec::new();
+        for raw in raws {
+            let card = raw.card.and_then(|i| self.cards.get(&i));
+            let name = card.map(|c| c.name.clone()).unwrap_or_default();
+            let mut device = if output { model::output(raw, name, default) } else { model::input(raw, name, default).expect("not a monitor") };
+            if let (Some(card), Some(port)) = (card, raw.active_port.as_ref()) {
+                covered.insert((card.index, port.clone()));
+                if let Some(card_port) = card.ports.iter().find(|p| &p.name == port) {
+                    device.profiles = card_port.profiles.iter().filter(|p| model::usable_profile(p)).cloned().collect();
+                    if !card_port.product.is_empty() {
+                        device.origin = card_port.product.clone();
+                    }
+                }
+            }
+            list.push(device);
+        }
+        for card in self.cards.values() {
+            for port in card.ports.iter().filter(|p| p.output == output) {
+                if !covered.contains(&(card.index, port.name.clone())) && port.profiles.iter().any(|p| model::usable_profile(p)) {
+                    list.push(model::port_device(card, port));
+                }
+            }
+        }
+        list
     }
 
     pub fn outputs(&self) -> Vec<Device> {
-        self.sinks.values().map(|s| model::output(s, self.card_name(s.card), &self.default_sink)).collect()
+        self.devices(true)
     }
 
     pub fn inputs(&self) -> Vec<Device> {
-        self.sources.values().filter_map(|s| model::input(s, self.card_name(s.card), &self.default_source)).collect()
+        self.devices(false)
+    }
+
+    /// A card's port by a port id ("port:<card>:<port>")
+    pub fn port(&self, id: &str) -> Option<(&RawCard, &CardPort)> {
+        let (card, port) = model::parse_port_id(id)?;
+        let card = self.cards.values().find(|c| c.name == card)?;
+        Some((card, card.ports.iter().find(|p| p.name == port)?))
+    }
+
+    /// The device of the current profile that has a card's port (maybe not as its active one)
+    pub fn device_with_port(&self, card: u32, port: &str, output: bool) -> Option<&RawDevice> {
+        let mut devices: Box<dyn Iterator<Item = &RawDevice>> =
+            if output { Box::new(self.sinks.values()) } else { Box::new(self.sources.values().filter(|s| s.monitor_of.is_none())) };
+        devices.find(|d| d.card == Some(card) && d.ports.iter().any(|p| p.name == port))
+    }
+
+    /// The profile to switch a card to for a port: the usable one with it the card ranks highest,
+    /// an available one first
+    pub fn best_profile(card: &RawCard, port: &CardPort) -> Option<String> {
+        card.profiles
+            .iter()
+            .filter(|p| model::usable_profile(&p.name) && port.profiles.contains(&p.name))
+            .max_by_key(|p| (p.available, p.priority))
+            .map(|p| p.name.clone())
     }
 
     pub fn streams(&self) -> Vec<Stream> {
@@ -207,6 +264,101 @@ mod tests {
         audio.over_amplification = true;
         assert_eq!(audio.stepped(3), Some(1.15));
         assert_eq!(audio.stepped(-100), Some(0.0));
+    }
+
+    /// A laptop like the user's (Intel SOF, UCM): the speakers in one profile, the headphones in
+    /// another, the monitor's HDMI and the microphone in both
+    fn sof(profile: &str, headphones_plugged: bool) -> Audio {
+        use crate::model::{Availability, CardPort, Port, Profile};
+        let speakers = "HiFi (HDMI1, Mic1, Speaker)";
+        let headphones = "HiFi (HDMI1, Headphones, Mic1)";
+        let port = |name: &str, output: bool, profiles: &[&str], available: Availability| CardPort {
+            name: name.into(),
+            description: name.trim_start_matches("[Out] ").trim_start_matches("[In] ").into(),
+            available,
+            output,
+            profiles: profiles.iter().map(|p| p.to_string()).collect(),
+            product: if name.contains("HDMI") { "DELL U2725QE".into() } else { String::new() },
+            icon: String::new(),
+        };
+        let plugged = if headphones_plugged { Availability::Yes } else { Availability::No };
+        let mut audio = Audio::new(false);
+        audio.set_card(RawCard {
+            index: 7,
+            name: "alsa_card.sof".into(),
+            profiles: vec![
+                Profile { name: speakers.into(), description: speakers.into(), available: true, priority: 100 },
+                Profile { name: headphones.into(), description: headphones.into(), available: headphones_plugged, priority: 200 },
+                Profile { name: "pro-audio".into(), description: "Pro Audio".into(), available: true, priority: 1 },
+                Profile { name: "off".into(), description: "Off".into(), available: true, priority: 0 },
+            ],
+            active_profile: Some(profile.into()),
+            ports: vec![
+                port("[Out] Speaker", true, &[speakers], Availability::Unknown),
+                port("[Out] Headphones", true, &[headphones], plugged),
+                port("[Out] HDMI1", true, &[speakers, headphones], Availability::Yes),
+                port("[In] Mic1", false, &[speakers, headphones], Availability::Unknown),
+            ],
+            ..Default::default()
+        });
+        let sink = |index: u32, port: &str| RawDevice {
+            index,
+            name: format!("sink.{port}"),
+            card: Some(7),
+            ports: vec![Port { name: port.into(), description: port.into(), available: Availability::Unknown }],
+            active_port: Some(port.into()),
+            volume: vec![NORMAL],
+            ..Default::default()
+        };
+        let in_profile = if profile == speakers { "[Out] Speaker" } else if profile == headphones { "[Out] Headphones" } else { "" };
+        if !in_profile.is_empty() {
+            audio.set_sink(sink(1, in_profile));
+            audio.set_sink(sink(2, "[Out] HDMI1"));
+            audio.set_source(RawDevice { card: Some(7), ..sink(3, "[In] Mic1") });
+        } else {
+            // pro-audio: raw devices with no ports
+            audio.set_sink(RawDevice { index: 9, name: "pro-output-5".into(), card: Some(7), volume: vec![NORMAL], ..Default::default() });
+        }
+        audio.set_server(&RawServer { name: "PipeWire".into(), default_sink: format!("sink.{in_profile}"), ..Default::default() });
+        audio
+    }
+
+    #[test]
+    fn the_speakers_stay_while_the_headphones_profile_is_on() {
+        let speakers = "HiFi (HDMI1, Mic1, Speaker)";
+        let headphones = "HiFi (HDMI1, Headphones, Mic1)";
+        // Speakers' profile, headphones not plugged: the speakers and the monitor, nothing else shown
+        let audio = sof(speakers, false);
+        let shown: Vec<_> = audio.outputs().into_iter().filter(|d| d.available).map(|d| (d.name, d.active)).collect();
+        assert_eq!(shown, vec![("[Out] Speaker".to_string(), true), ("[Out] HDMI1".to_string(), true)]);
+        // The monitor named by what is plugged in; the speakers in one profile only (no choice)
+        let hdmi = audio.outputs().into_iter().find(|d| d.name == "[Out] HDMI1").unwrap();
+        assert_eq!(hdmi.origin, "DELL U2725QE");
+        assert_eq!(audio.outputs()[0].profiles, vec![speakers.to_string()]);
+        // The microphone is in both (a "Configuration" to offer)
+        assert_eq!(audio.inputs()[0].profiles.len(), 2);
+
+        // Headphones plugged in, their profile not on yet: a port of another profile, to choose
+        let audio = sof(speakers, true);
+        let port = audio.outputs().into_iter().find(|d| d.id == "port:alsa_card.sof:[Out] Headphones").unwrap();
+        assert!(port.available && !port.active && !port.is_default);
+        let (card, card_port) = audio.port(&port.id).unwrap();
+        assert_eq!(Audio::best_profile(card, card_port).as_deref(), Some(headphones));
+
+        // The headphones' profile on, then unplugged: the laptop's speakers are still there, to choose
+        let audio = sof(headphones, false);
+        let outputs = audio.outputs();
+        let speaker = outputs.iter().find(|d| d.id == "port:alsa_card.sof:[Out] Speaker").unwrap();
+        assert!(speaker.available && !speaker.active);
+        let (card, card_port) = audio.port(&speaker.id).unwrap();
+        assert_eq!(Audio::best_profile(card, card_port).as_deref(), Some(speakers));
+        assert!(audio.device_with_port(7, "[Out] Speaker", true).is_none());
+        assert!(audio.device_with_port(7, "[Out] HDMI1", true).is_some());
+
+        // pro-audio on (its raw devices): every port of the usable profiles to go back to
+        let audio = sof("pro-audio", false);
+        let ids: Vec<_> = audio.outputs().into_iter().filter(|d| d.available).map(|d| d.id).collect();
+        assert_eq!(ids, vec!["pro-output-5", "port:alsa_card.sof:[Out] Speaker", "port:alsa_card.sof:[Out] HDMI1"]);
     }
 
     #[test]

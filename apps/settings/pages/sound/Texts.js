@@ -30,8 +30,3 @@ function volumeIcon(volume, muted) {
         return "audio-volume-medium-symbolic"
     return "audio-volume-high-symbolic"
 }
-
-// A card's profiles as choices, without "off" (turning the card off is not a sound setting)
-function profileChoices(profiles) {
-    return (profiles || []).filter(p => p.name !== "off" && p.available).map(p => ({ text: p.description, value: p.name }))
-}

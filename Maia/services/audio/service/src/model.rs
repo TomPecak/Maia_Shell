@@ -61,6 +61,20 @@ pub struct RawStream {
     pub props: Props,
 }
 
+/// A card's port (a jack, the speakers, an HDMI connection), in whichever profiles it is
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct CardPort {
+    pub name: String,
+    pub description: String,
+    pub available: Availability,
+    pub output: bool,
+    /// The profiles it is in (by name)
+    pub profiles: Vec<String>,
+    /// What is plugged into it, when it knows ("DELL U2725QE" on an HDMI port)
+    pub product: String,
+    pub icon: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct RawCard {
     pub index: u32,
@@ -68,6 +82,26 @@ pub struct RawCard {
     pub props: Props,
     pub profiles: Vec<Profile>,
     pub active_profile: Option<String>,
+    pub ports: Vec<CardPort>,
+}
+
+/// Profiles a user chooses among: not "off" (no sound at all) nor "pro-audio" (the raw devices,
+/// for professional audio programs), as GNOME
+pub fn usable_profile(name: &str) -> bool {
+    name != "off" && name != "pro-audio"
+}
+
+/// The id of a card's port that no device of the current profile has: chosen, the card switches
+/// to a profile with it
+pub fn port_id(card: &str, port: &str) -> String {
+    format!("port:{card}:{port}")
+}
+
+/// A port id's card and port
+pub fn parse_port_id(id: &str) -> Option<(&str, &str)> {
+    let rest = id.strip_prefix("port:")?;
+    // A card's name has no ':' (alsa_card.pci-…, bluez_card.…); a port's may
+    rest.split_once(':')
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -103,6 +137,10 @@ pub struct Device {
     pub muted: bool,
     pub is_default: bool,
     pub card: String,
+    /// A device of the current profile; false: a port of another profile (choosing it switches)
+    pub active: bool,
+    /// The usable profiles its port is in (more than one: a "Configuration" to choose)
+    pub profiles: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -119,11 +157,12 @@ pub struct Stream {
     pub paused: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Profile {
     pub name: String,
     pub description: String,
     pub available: bool,
+    pub priority: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -203,8 +242,37 @@ fn device(raw: &RawDevice, card: String, input: bool, default: &str) -> Device {
         muted: raw.muted,
         is_default: raw.name == default,
         card,
+        active: true,
+        profiles: Vec::new(),
         name,
         origin,
+    }
+}
+
+/// A port of a card that no device of the current profile has (a port of another profile)
+pub fn port_device(card: &RawCard, port: &CardPort) -> Device {
+    let mut props = card.props.clone();
+    if !port.icon.is_empty() {
+        props.insert("device.icon_name".into(), port.icon.clone());
+    }
+    let origin = [port.product.as_str(), prop(&card.props, "device.product.name"), prop(&card.props, "device.description")]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or_default()
+        .to_string();
+    Device {
+        index: card.index,
+        id: port_id(&card.name, &port.name),
+        name: if port.description.is_empty() { port.name.clone() } else { port.description.clone() },
+        origin,
+        kind: kind(&props, &port.name, !port.output),
+        available: port.available != Availability::No,
+        volume: 0.0,
+        muted: false,
+        is_default: false,
+        card: card.name.clone(),
+        active: false,
+        profiles: port.profiles.iter().filter(|p| usable_profile(p)).cloned().collect(),
     }
 }
 

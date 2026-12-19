@@ -22,6 +22,7 @@
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 #include <atomic>
 #include <deque>
@@ -45,6 +46,11 @@ struct DeviceInfo {
     bool muted = false;
     bool isDefault = false;
     QString card;
+    // A device of its card's current profile; false: a port of another profile (chosen, the card
+    // switches to it)
+    bool active = true;
+    // The usable profiles its port is in
+    QStringList profiles;
     bool operator==(const DeviceInfo &) const = default;
 };
 

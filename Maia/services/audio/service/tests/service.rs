@@ -31,6 +31,8 @@ struct Device {
     volume: f32,
     muted: bool,
     is_default: bool,
+    active: bool,
+    profiles: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -75,6 +77,8 @@ fn devices(list: capnp::struct_list::Reader<a::device::Owned>) -> Result<Vec<Dev
             volume: d.get_volume(),
             muted: d.get_muted(),
             is_default: d.get_is_default(),
+            active: d.get_active(),
+            profiles: d.get_profiles()?.iter().map(|p| p.unwrap().to_string().unwrap()).collect(),
         });
     }
     Ok(out)
@@ -209,7 +213,7 @@ async fn the_sound_as_clients_see_it() {
             let (seen, _subscription) = watch(&client).await;
 
             // What the laptop has
-            let state = wait_for(&seen, "the laptop's sound", |s| s.available && s.outputs.len() == 2).await;
+            let state = wait_for(&seen, "the laptop's sound", |s| s.available && s.outputs.iter().filter(|d| d.available).count() == 2).await;
             assert!(state.server.contains("fake"));
             let speaker = state.output(fake::SPEAKER).unwrap();
             assert_eq!((speaker.name.as_str(), speaker.origin.as_str()), ("Speaker", "Raptor Lake-P/U/H cAVS"));
@@ -221,7 +225,7 @@ async fn the_sound_as_clients_see_it() {
             assert_eq!(state.inputs.len(), 1);
             assert_eq!((state.inputs[0].id.as_str(), state.inputs[0].kind), (fake::MIC, Some(a::DeviceKind::Microphone)));
             assert_eq!((state.streams.len(), state.streams[0].id, state.streams[0].app_name.as_str(), state.streams[0].device.as_str()), (1, 30, "Firefox", fake::SPEAKER));
-            assert_eq!((state.active_profile.as_str(), state.profiles), (fake::SPEAKER_PROFILE, 3));
+            assert_eq!((state.active_profile.as_str(), state.profiles), (fake::SPEAKER_PROFILE, 4));
             assert!(close(state.max_volume, 1.0) && !state.over_amplification);
 
             // A volume: the balance kept, never over 100 % without over-amplification
@@ -338,6 +342,67 @@ async fn the_sound_as_clients_see_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn set_default_request(client: &audio_service::Client, id: &str) -> capnp::capability::Request<a::audio_service::set_default_params::Owned, a::audio_service::set_default_results::Owned> {
+    let mut request = client.set_default_request();
+    request.get().set_id(id);
+    request
+}
+
+/// The user's laptop (Intel SOF, UCM): its speakers and its headphones are in two profiles of its
+/// card. As in GNOME, both are always there to choose (when plugged in): choosing one of the other
+/// profile switches the card, then makes it the default.
+#[tokio::test(flavor = "current_thread")]
+async fn the_headphones_jack_as_in_gnome() {
+    let dir = temp_dir("jack");
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let server = FakeServer::start(&dir.join("pulse.sock"), World::laptop()).unwrap();
+            let _service = start_service(&dir);
+            let client = connect(&dir).await;
+            let (seen, _subscription) = watch(&client).await;
+            let headphones_port = format!("port:{}:{}", fake::CARD, fake::HEADPHONES_PORT);
+            let speaker_port = format!("port:{}:{}", fake::CARD, fake::SPEAKER_PORT);
+
+            // The speakers' profile: the speakers and the monitor (named by what is plugged in);
+            // the headphones' port there but not available (nothing in the jack)
+            let state = wait_for(&seen, "the speakers' profile", |s| s.available && s.outputs.len() == 3).await;
+            let speaker = state.output(fake::SPEAKER).unwrap();
+            assert!(speaker.active && speaker.is_default);
+            assert_eq!(speaker.profiles, vec![fake::SPEAKER_PROFILE.to_string()]);
+            assert_eq!(state.output(fake::HDMI).unwrap().origin, "DELL U2725QE");
+            let port = state.output(&headphones_port).unwrap();
+            assert!(!port.available && !port.active);
+            // The microphone is in both profiles ("Configuration"); pro-audio and off are not offered
+            assert_eq!(state.inputs[0].profiles.len(), 2);
+
+            // Headphones plugged in: there to choose
+            server.world.borrow_mut().plug_headphones(true);
+            wait_for(&seen, "the headphones plugged in", |s| s.output(&headphones_port).is_some_and(|d| d.available)).await;
+            // Chosen: the card switches to their profile, then they are the default
+            assert_eq!(call!(set_default_request(&client, &headphones_port)), a::ErrorCode::None);
+            let state = wait_for(&seen, "the headphones as the default", |s| s.output(fake::HEADPHONES).is_some_and(|d| d.is_default && d.active)).await;
+            assert_eq!(server.world.borrow().active_profile(), fake::HEADPHONES_PROFILE);
+            // The laptop's speakers stay there to choose
+            let speaker = state.output(&speaker_port).unwrap();
+            assert!(speaker.available && !speaker.active);
+
+            // Unplugged: the headphones are gone from the choices, the speakers are still there
+            server.world.borrow_mut().plug_headphones(false);
+            wait_for(&seen, "the headphones unplugged", |s| s.output(fake::HEADPHONES).is_some_and(|d| !d.available)).await;
+            assert!(seen.borrow().last().unwrap().output(&speaker_port).unwrap().available);
+            // Back to the speakers: their profile, then the default
+            assert_eq!(call!(set_default_request(&client, &speaker_port)), a::ErrorCode::None);
+            wait_for(&seen, "the speakers as the default again", |s| s.output(fake::SPEAKER).is_some_and(|d| d.is_default && d.active)).await;
+            assert_eq!(server.world.borrow().active_profile(), fake::SPEAKER_PROFILE);
+
+            // A port that does not exist
+            assert_eq!(call!(set_default_request(&client, "port:nope:nope")), a::ErrorCode::NotFound);
+        })
+        .await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn no_sound_server_then_one() {
     let dir = temp_dir("late");
@@ -356,7 +421,7 @@ async fn no_sound_server_then_one() {
 
             // The server comes: found within the retries (a second, then two)
             let _server = FakeServer::start(&dir.join("pulse.sock"), World::laptop()).unwrap();
-            let state = wait_for(&seen, "the sound server found", |s| s.available && s.outputs.len() == 2).await;
+            let state = wait_for(&seen, "the sound server found", |s| s.available && s.outputs.iter().filter(|d| d.available).count() == 2).await;
             assert_eq!(state.inputs.len(), 1);
         })
         .await;

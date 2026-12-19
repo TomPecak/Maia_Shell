@@ -44,6 +44,9 @@ QList<DeviceInfo> toDevices(capnp::List<C::Device>::Reader list)
         device.muted = d.getMuted();
         device.isDefault = d.getIsDefault();
         device.card = toQString(d.getCard());
+        device.active = d.getActive();
+        for (auto profile : d.getProfiles())
+            device.profiles.append(toQString(profile));
         devices.append(device);
     }
     return devices;

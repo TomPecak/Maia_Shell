@@ -53,6 +53,9 @@ async fn read_frame(reader: &mut (impl tokio::io::AsyncRead + Unpin)) -> std::io
 const VERSION: u16 = 33;
 
 pub const SPEAKER: &str = "alsa_output.pci-0000_00_1f.3.HiFi__Speaker__sink";
+pub const HEADPHONES: &str = "alsa_output.pci-0000_00_1f.3.HiFi__Headphones__sink";
+pub const SPEAKER_PORT: &str = "[Out] Speaker";
+pub const HEADPHONES_PORT: &str = "[Out] Headphones";
 pub const HDMI: &str = "alsa_output.pci-0000_00_1f.3.HiFi__HDMI1__sink";
 pub const MIC: &str = "alsa_input.pci-0000_00_1f.3.HiFi__Mic1__source";
 pub const CARD: &str = "alsa_card.pci-0000_00_1f.3";
@@ -141,8 +144,34 @@ fn source(index: u32, name: &str, monitor_of: Option<u32>) -> protocol::SourceIn
     }
 }
 
-fn profile(name: &str, sinks: u32) -> protocol::CardProfileInfo {
-    protocol::CardProfileInfo { name: c(name), description: Some(c(name)), priority: 100, available: 1, num_sinks: sinks, num_sources: 1 }
+fn profile(name: &str, priority: u32, available: bool) -> protocol::CardProfileInfo {
+    protocol::CardProfileInfo { name: c(name), description: Some(c(name)), priority, available: u32::from(available), num_sinks: 2, num_sources: 1 }
+}
+
+/// A port of the card, in the profiles named
+fn card_port(name: &str, description: &str, output: bool, available: PortAvailable, port_type: PortType, profiles: &[&str], product: &str) -> protocol::CardPortInfo {
+    protocol::CardPortInfo {
+        name: c(name),
+        port_type,
+        description: Some(c(description)),
+        props: if product.is_empty() { Props::new() } else { props(&[(Prop::DeviceProductName, product)]) },
+        // The crate's names are the other way round: its Input is PA_DIRECTION_OUTPUT (1), a
+        // sink's side, as its own comment says
+        dir: if output { PortDirection::Input } else { PortDirection::Output },
+        priority: 100,
+        available,
+        availability_group: None,
+        profiles: profiles.iter().map(|p| c(p)).collect(),
+        latency_offset: 0,
+    }
+}
+
+fn speaker() -> protocol::SinkInfo {
+    sink(10, SPEAKER, "Speaker", port(SPEAKER_PORT, "Speaker", PortAvailable::Unknown, PortType::Speaker), "audio-speakers", 0.7)
+}
+
+fn headphones() -> protocol::SinkInfo {
+    sink(12, HEADPHONES, "Headphones", port(HEADPHONES_PORT, "Headphones", PortAvailable::Yes, PortType::Headphones), "audio-headphones", 0.5)
 }
 
 /// An application that plays
@@ -181,7 +210,7 @@ impl World {
             default_sink: SPEAKER.into(),
             default_source: MIC.into(),
             sinks: vec![
-                sink(10, SPEAKER, "Speaker", port("[Out] Speaker", "Speaker", PortAvailable::Unknown, PortType::Speaker), "audio-speakers", 0.7),
+                speaker(),
                 sink(11, HDMI, "HDMI / DisplayPort 1 Output", port("[Out] HDMI1", "HDMI / DisplayPort 1 Output", PortAvailable::Yes, PortType::Hdmi), "video-display", 1.0),
             ],
             sources: vec![source(20, MIC, None), source(21, &format!("{SPEAKER}.monitor"), Some(10))],
@@ -192,8 +221,20 @@ impl World {
                 props: props(&[(Prop::DeviceDescription, "Raptor Lake-P/U/H cAVS")]),
                 owner_module_index: None,
                 driver: None,
-                ports: Vec::new(),
-                profiles: vec![profile(SPEAKER_PROFILE, 2), profile(HEADPHONES_PROFILE, 2), profile("off", 0)],
+                // As the user's Intel SOF card (UCM): the speakers and the headphones in two profiles,
+                // the monitor's HDMI and the microphone in both
+                ports: vec![
+                    card_port(SPEAKER_PORT, "Speaker", true, PortAvailable::Unknown, PortType::Speaker, &[SPEAKER_PROFILE], ""),
+                    card_port(HEADPHONES_PORT, "Headphones", true, PortAvailable::No, PortType::Headphones, &[HEADPHONES_PROFILE], ""),
+                    card_port("[Out] HDMI1", "HDMI / DisplayPort 1 Output", true, PortAvailable::Yes, PortType::Hdmi, &[SPEAKER_PROFILE, HEADPHONES_PROFILE], "DELL U2725QE"),
+                    card_port("[In] Mic1", "Stereo Microphone", false, PortAvailable::Unknown, PortType::Mic, &[SPEAKER_PROFILE, HEADPHONES_PROFILE], ""),
+                ],
+                profiles: vec![
+                    profile(SPEAKER_PROFILE, 100, true),
+                    profile(HEADPHONES_PROFILE, 200, false),
+                    profile("pro-audio", 1, true),
+                    profile("off", 0, true),
+                ],
                 active_profile: Some(c(SPEAKER_PROFILE)),
             }],
             subscribed: Vec::new(),
@@ -224,6 +265,30 @@ impl World {
             let index = sink.index;
             self.event(Facility::Sink, EventType::Changed, index);
         }
+    }
+
+    /// The headphones' jack: the port and its profile available or not (switching profiles is
+    /// WirePlumber's, not the server's: this does not)
+    pub fn plug_headphones(&mut self, plugged: bool) {
+        let Some(card) = self.cards.first_mut() else { return };
+        if let Some(port) = card.ports.iter_mut().find(|p| p.name.to_bytes() == HEADPHONES_PORT.as_bytes()) {
+            port.available = if plugged { PortAvailable::Yes } else { PortAvailable::No };
+        }
+        if let Some(profile) = card.profiles.iter_mut().find(|p| p.name.to_bytes() == HEADPHONES_PROFILE.as_bytes()) {
+            profile.available = u32::from(plugged);
+        }
+        let index = card.index;
+        self.event(Facility::Card, EventType::Changed, index);
+        // The headphones' device, if its profile is on, tells it too
+        if let Some(sink) = self.sinks.iter_mut().find(|s| s.name.to_bytes() == HEADPHONES.as_bytes()) {
+            sink.ports[0].available = if plugged { PortAvailable::Yes } else { PortAvailable::No };
+            let index = sink.index;
+            self.event(Facility::Sink, EventType::Changed, index);
+        }
+    }
+
+    pub fn active_profile(&self) -> String {
+        self.cards.first().and_then(|c| c.active_profile.as_ref()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
     }
 
     pub fn add_stream(&mut self, stream: protocol::SinkInputInfo) {
@@ -324,10 +389,32 @@ impl World {
                 if !card.profiles.iter().any(|profile| profile.name == p.profile_name) {
                     return Err(Invalid);
                 }
+                let to_headphones = p.profile_name.to_bytes() == HEADPHONES_PROFILE.as_bytes();
                 card.active_profile = Some(p.profile_name);
                 let index = card.index;
                 self.event(Facility::Card, EventType::Changed, index);
+                // The analog output of the new profile instead of the old one (as with UCM), the
+                // default on it when the old one was (as WirePlumber chooses)
+                let (gone, came) = if to_headphones { (speaker(), headphones()) } else { (headphones(), speaker()) };
+                if self.sinks.iter().any(|s| s.index == gone.index) {
+                    self.sinks.retain(|s| s.index != gone.index);
+                    self.event(Facility::Sink, EventType::Removed, gone.index);
+                    if self.default_sink.as_bytes() == gone.name.to_bytes() {
+                        self.default_sink = came.name.to_string_lossy().into_owned();
+                        self.event(Facility::Server, EventType::Changed, 0);
+                    }
+                }
+                if !self.sinks.iter().any(|s| s.index == came.index) {
+                    let index = came.index;
+                    self.sinks.push(came);
+                    self.event(Facility::Sink, EventType::New, index);
+                }
                 return Ok(false);
+            }
+            Command::SetSinkPort(p) | Command::SetSourcePort(p) => {
+                let has = self.sinks.iter().map(|s| (s.index, &s.ports)).chain(self.sources.iter().map(|s| (s.index, &s.ports)))
+                    .any(|(index, ports)| p.index == Some(index) && ports.iter().any(|port| port.name == p.port_name));
+                return if has { Ok(false) } else { Err(NoEntity) };
             }
             _ => return Err(protocol::PulseError::NotImplemented),
         }

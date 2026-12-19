@@ -31,6 +31,16 @@ pub struct Hub {
     listeners: Vec<(u64, listener::Client)>,
     next_listener: u64,
     notify_scheduled: bool,
+    /// A port of another profile chosen as the default: its card is switching; the device is made
+    /// the default once the server tells of it
+    pending_default: Option<PendingDefault>,
+}
+
+#[derive(Clone, Debug)]
+struct PendingDefault {
+    card: u32,
+    port: String,
+    output: bool,
 }
 
 pub type HubRef = Rc<RefCell<Hub>>;
@@ -60,6 +70,7 @@ impl Hub {
             listeners: Vec::new(),
             next_listener: 0,
             notify_scheduled: false,
+            pending_default: None,
         }))
     }
 
@@ -136,6 +147,7 @@ impl Hub {
                     Self::refresh(hub, c, facility, index, removed).await?;
                 }
             }
+            Self::settle_pending_default(hub, c);
             Self::changed(hub);
         }
         Ok(())
@@ -227,7 +239,72 @@ impl Hub {
         hub.borrow().connection.clone().ok_or((a::ErrorCode::Unavailable, "no sound server".into()))
     }
 
+    /// The device a pending port became (its card switched): the default now
+    fn settle_pending_default(hub: &HubRef, c: &Connection) {
+        let name = {
+            let this = hub.borrow();
+            let Some(pending) = this.pending_default.as_ref() else { return };
+            match this.audio.device_with_port(pending.card, &pending.port, pending.output) {
+                Some(device) if device.active_port.as_deref() == Some(pending.port.as_str()) => device.name.clone(),
+                _ => return,
+            }
+        };
+        let output = hub.borrow_mut().pending_default.take().map(|p| p.output).unwrap_or(true);
+        let c = c.clone();
+        tokio::task::spawn_local(async move {
+            let done = if output { c.set_default_sink(&name).await } else { c.set_default_source(&name).await };
+            if let Err(error) = done {
+                eprintln!("maia-audio-service: {name} as the default: {error}");
+            }
+        });
+    }
+
+    /// A card's port chosen: the device of the current profile that has it (its port switched to
+    /// it), else the card switched to a profile with it (the device becomes the default when the
+    /// server tells of it)
+    async fn choose_port(hub: &HubRef, id: &str) -> Outcome {
+        enum Plan {
+            Device { output: bool, index: u32, name: String, port: Option<String> },
+            Profile { card: u32, profile: String, pending: PendingDefault },
+        }
+        let plan = {
+            let this = hub.borrow();
+            let (card, port) = this.audio.port(id).ok_or_else(|| not_found(format!("no port {id}")))?;
+            match this.audio.device_with_port(card.index, &port.name, port.output) {
+                Some(device) => Plan::Device {
+                    output: port.output,
+                    index: device.index,
+                    name: device.name.clone(),
+                    port: (device.active_port.as_deref() != Some(port.name.as_str())).then(|| port.name.clone()),
+                },
+                None => Plan::Profile {
+                    card: card.index,
+                    profile: Audio::best_profile(card, port).ok_or_else(|| not_found(format!("no profile with {id}")))?,
+                    pending: PendingDefault { card: card.index, port: port.name.clone(), output: port.output },
+                },
+            }
+        };
+        let c = Self::connection(hub)?;
+        match plan {
+            Plan::Device { output, index, name, port } => {
+                if let Some(port) = port {
+                    if output { c.set_sink_port(index, &port).await } else { c.set_source_port(index, &port).await }.map_err(failed)?;
+                }
+                if output { c.set_default_sink(&name).await } else { c.set_default_source(&name).await }.map_err(failed)
+            }
+            Plan::Profile { card, profile, pending } => {
+                hub.borrow_mut().pending_default = Some(pending);
+                c.set_card_profile(card, &profile).await.map_err(failed)?;
+                Self::settle_pending_default(hub, &c);
+                Ok(())
+            }
+        }
+    }
+
     pub async fn set_default(hub: &HubRef, id: &str) -> Outcome {
+        if model::parse_port_id(id).is_some() {
+            return Self::choose_port(hub, id).await;
+        }
         let output = match hub.borrow().audio.device(id) {
             Some(Target::Output(_)) => true,
             Some(Target::Input(_)) => false,
@@ -375,6 +452,11 @@ fn write_devices(mut list: capnp::struct_list::Builder<a::device::Owned>, device
         b.set_muted(d.muted);
         b.set_is_default(d.is_default);
         b.set_card(&d.card);
+        b.set_active(d.active);
+        let mut profiles = b.init_profiles(d.profiles.len() as u32);
+        for (j, profile) in d.profiles.iter().enumerate() {
+            profiles.set(j as u32, profile);
+        }
     }
 }
 

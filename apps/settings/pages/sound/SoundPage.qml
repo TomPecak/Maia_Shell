@@ -43,12 +43,11 @@ SettingsPage {
         return name.startsWith("/") ? "file://" + name : name
     }
 
-    // The card of the default output, for its configuration
-    readonly property string outputCard: {
-        const outputs = Audio.outputs
-        return outputs.revision >= 0 && outputs.defaultRow >= 0 ? outputs.get(outputs.defaultRow).card : ""
+    // A device's "Configuration": the profiles of its card its port is in, offered only when there
+    // are several (as GNOME; never "off" nor "pro-audio", the service leaves them out)
+    function profileChoices(card, names) {
+        return Audio.revision >= 0 && names.length > 1 ? Audio.profiles(card, names).map(p => ({ text: p.description, value: p.name })) : []
     }
-    readonly property var profileChoices: Audio.revision >= 0 && outputCard.length > 0 ? Texts.profileChoices(Audio.profiles(outputCard)) : []
 
     // --- The service is missing, or the sound server ---
 
@@ -90,17 +89,21 @@ SettingsPage {
         }
 
         SettingsCard {
-            visible: page.profileChoices.length > 1
+            id: outputConfiguration
+
+            readonly property var choices: page.profileChoices(Audio.outputCard, Audio.outputProfiles)
+
+            visible: choices.length > 1
             Layout.fillWidth: true
             iconName: "audio-card-symbolic"
             title: qsTr("Configuration")
 
             ComboField {
-                objectName: "profileField"
+                objectName: "outputProfileField"
                 implicitWidth: 340
-                model: page.profileChoices
-                value: Audio.revision >= 0 ? Audio.activeProfile(page.outputCard) : ""
-                onActivated: Audio.setProfile(page.outputCard, currentValue)
+                model: outputConfiguration.choices
+                value: Audio.revision >= 0 ? Audio.activeProfile(Audio.outputCard) : ""
+                onActivated: Audio.setProfile(Audio.outputCard, currentValue)
             }
         }
 
@@ -152,6 +155,25 @@ SettingsPage {
                 model: page.choices(Audio.inputs)
                 value: Audio.defaultInput
                 onActivated: Audio.setDefault(currentValue)
+            }
+        }
+
+        SettingsCard {
+            id: inputConfiguration
+
+            readonly property var choices: page.profileChoices(Audio.inputCard, Audio.inputProfiles)
+
+            visible: choices.length > 1
+            Layout.fillWidth: true
+            iconName: "audio-card-symbolic"
+            title: qsTr("Configuration")
+
+            ComboField {
+                objectName: "inputProfileField"
+                implicitWidth: 340
+                model: inputConfiguration.choices
+                value: Audio.revision >= 0 ? Audio.activeProfile(Audio.inputCard) : ""
+                onActivated: Audio.setProfile(Audio.inputCard, currentValue)
             }
         }
 

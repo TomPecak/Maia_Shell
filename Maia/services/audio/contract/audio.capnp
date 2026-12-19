@@ -17,7 +17,8 @@
 #
 # Rules:
 # - A device is identified by `id`: the sound server's name of it ("alsa_output.pci-….HiFi__Speaker__sink"),
-#   the same as long as the device exists and again when it comes back. A stream by its index.
+#   the same as long as the device exists and again when it comes back; a port of another profile
+#   by "port:<card>:<port>" (see Device.active). A stream by its index.
 # - watch() sends the whole state at once and again after every change (it is small), as long as
 #   the client keeps the returned Subscription.
 # - Volumes: 1.0 is 100 % (the server's normal volume, its own perceptual scale); up to maxVolume.
@@ -63,6 +64,13 @@ struct Device {
   muted @6 :Bool;
   isDefault @7 :Bool;
   card @8 :Text;          # its card's name ("" none), for its profiles
+  # A device of its card's current profile; false: a port of another profile (the laptop's
+  # speakers while its headphones' profile is on). Chosen (setDefault), the card switches to a
+  # profile with it, and it becomes the default once it is there. Its volume is then unknown (0).
+  active @9 :Bool;
+  # The usable profiles its port is in (not "off" nor "pro-audio"): more than one, a client may
+  # offer them (GNOME's "Configuration")
+  profiles @10 :List(Text);
 }
 
 struct Profile {
@@ -114,7 +122,8 @@ interface AudioService {
   info @0 () -> (serviceVersion :Text);
   watch @1 (listener :Listener) -> (subscription :Subscription);
 
-  # The default output or input (by the device's kind), remembered by the sound server
+  # The default output or input (by the device's kind), remembered by the sound server; a port of
+  # another profile switches its card first
   setDefault @2 (id :Text) -> (result :Result);
   setVolume @3 (id :Text, volume :Float32) -> (result :Result);
   setMuted @4 (id :Text, muted :Bool) -> (result :Result);

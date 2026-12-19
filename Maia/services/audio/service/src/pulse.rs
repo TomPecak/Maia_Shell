@@ -27,7 +27,7 @@ use pa::proplist::Proplist;
 use pa::volume::{ChannelVolumes, Volume};
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::model::{Availability, Port, Profile, Props, RawCard, RawDevice, RawServer, RawStream};
+use crate::model::{Availability, CardPort, Port, Profile, Props, RawCard, RawDevice, RawServer, RawStream};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PulseError {
@@ -169,9 +169,23 @@ fn card(info: &pa::context::introspect::CardInfo<'_>) -> RawCard {
                 name: text(&p.name),
                 description: Some(text(&p.description)).filter(|d| !d.is_empty()).unwrap_or_else(|| text(&p.name)),
                 available: p.available,
+                priority: p.priority,
             })
             .collect(),
         active_profile: info.active_profile.as_ref().map(|p| text(&p.name)),
+        ports: info
+            .ports
+            .iter()
+            .map(|p| CardPort {
+                name: text(&p.name),
+                description: text(&p.description),
+                available: availability(p.available),
+                output: p.direction.contains(pa::direction::FlagSet::OUTPUT),
+                profiles: p.profiles.iter().map(|profile| text(&profile.name)).collect(),
+                product: p.proplist.get_str("device.product.name").unwrap_or_default(),
+                icon: p.proplist.get_str("device.icon_name").unwrap_or_default(),
+            })
+            .collect(),
     }
 }
 
@@ -432,6 +446,22 @@ impl Connection {
             context.introspect().set_source_volume_by_index(index, &volume, Some(Box::new(callback)));
         })?;
         self.outcome(answer, "a volume").await
+    }
+
+    pub async fn set_sink_port(&self, index: u32, port: &str) -> Result<(), PulseError> {
+        let (callback, answer) = done();
+        self.with(|context| {
+            context.introspect().set_sink_port_by_index(index, port, Some(Box::new(callback)));
+        })?;
+        self.outcome(answer, "a port").await
+    }
+
+    pub async fn set_source_port(&self, index: u32, port: &str) -> Result<(), PulseError> {
+        let (callback, answer) = done();
+        self.with(|context| {
+            context.introspect().set_source_port_by_index(index, port, Some(Box::new(callback)));
+        })?;
+        self.outcome(answer, "a port").await
     }
 
     pub async fn set_sink_mute(&self, index: u32, mute: bool) -> Result<(), PulseError> {

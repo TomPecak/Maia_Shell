@@ -38,6 +38,11 @@ public:
         MutedRole,
         IsDefaultRole,
         CardRole,
+        // A device of its card's current profile; false: a port of another profile (choosing it
+        // with Audio.setDefault switches the card)
+        ActiveRole,
+        // The usable profiles its port is in (QStringList)
+        ProfilesRole,
     };
     Q_ENUM(Role)
 

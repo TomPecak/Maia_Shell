@@ -76,10 +76,14 @@ Item {
             const page = _open()
             const output = find(page, "outputField")
             compare(output.value, speaker)
-            compare(output.model.map(c => c.text), ["Speaker – Raptor Lake-P/U/H cAVS", "HDMI / DisplayPort 1 Output – Raptor Lake-P/U/H cAVS"])
-            // The card's configurations, without "off"
-            compare(find(page, "profileField").model.length, 2)
-            verify(find(page, "profileField").parent.visible)
+            // The monitor named by what is plugged in; the headphones' port not (nothing in the jack)
+            compare(output.model.map(c => c.text), ["Speaker – Raptor Lake-P/U/H cAVS", "HDMI / DisplayPort 1 Output – DELL U2725QE"])
+            // As GNOME: no "Configuration" for the speakers (in one profile only), one for the
+            // microphone (in two), never "off" nor "pro-audio"
+            verify(!find(page, "outputProfileField").parent.visible)
+            const inputProfiles = find(page, "inputProfileField")
+            verify(inputProfiles.parent.visible)
+            compare(inputProfiles.model.map(c => c.value), ["HiFi (HDMI1, Mic1, Speaker)", "HiFi (HDMI1, Headphones, Mic1)"])
             compare(find(page, "inputField").model.length, 1)
             const volume = find(page, "outputVolume")
             fuzzyCompare(volume.volume, 0.7, 0.01)

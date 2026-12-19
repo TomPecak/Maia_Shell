@@ -52,6 +52,8 @@ QVariant DevicesModel::data(const QModelIndex &index, int role) const
     case MutedRole: return d.muted;
     case IsDefaultRole: return d.isDefault;
     case CardRole: return d.card;
+    case ActiveRole: return d.active;
+    case ProfilesRole: return d.profiles;
     }
     return {};
 }
@@ -68,6 +70,8 @@ QHash<int, QByteArray> DevicesModel::roleNames() const
         {MutedRole, "muted"},
         {IsDefaultRole, "isDefault"},
         {CardRole, "card"},
+        {ActiveRole, "active"},
+        {ProfilesRole, "profiles"},
     };
 }
 
