@@ -22,6 +22,7 @@ qt_add_qml_module(MaiaAudio
         AudioConnection.h AudioConnection.cpp
         RowSync.h
         DevicesModel.h DevicesModel.cpp
+        ProfilesModel.h ProfilesModel.cpp
         StreamsModel.h StreamsModel.cpp
         Audio.h Audio.cpp
 )

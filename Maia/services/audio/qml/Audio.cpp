@@ -1,5 +1,8 @@
 #include "Audio.h"
 
+#include <algorithm>
+#include <utility>
+
 namespace MaiaAudio {
 
 Audio::Audio(QObject *parent)
@@ -7,14 +10,47 @@ Audio::Audio(QObject *parent)
     , m_outputs(new DevicesModel(DevicesModel::Direction::Outputs, this))
     , m_inputs(new DevicesModel(DevicesModel::Direction::Inputs, this))
     , m_streams(new StreamsModel(this))
+    , m_outputProfiles(new ProfilesModel(DevicesModel::Direction::Outputs, this))
+    , m_inputProfiles(new ProfilesModel(DevicesModel::Direction::Inputs, this))
 {
+    m_seen = seen();
     auto *connection = AudioConnection::instance();
-    connect(connection, &AudioConnection::connectedChanged, this, &Audio::connectedChanged);
+    connect(connection, &AudioConnection::connectedChanged, this, [this] {
+        Q_EMIT connectedChanged();
+        update();
+    });
     connect(connection, &AudioConnection::stateChanged, this, [this] {
         ++m_revision;
+        update();
         Q_EMIT stateChanged();
     });
     connect(connection, &AudioConnection::requestFailed, this, &Audio::requestFailed);
+}
+
+Audio::Seen Audio::seen() const
+{
+    return {available(), server(), maxVolume(), overAmplification(),
+            defaultOutput(), outputName(), outputOrigin(), outputKind(), outputVolume(), outputMuted(),
+            defaultInput(), inputName(), inputOrigin(), inputVolume(), inputMuted()};
+}
+
+// Only the groups whose values changed are told
+void Audio::update()
+{
+    const Seen now = seen();
+    const Seen was = std::exchange(m_seen, now);
+    if (now.available != was.available || now.server != was.server)
+        Q_EMIT availableChanged();
+    if (now.maxVolume != was.maxVolume || now.overAmplification != was.overAmplification)
+        Q_EMIT amplificationChanged();
+    if (now.output != was.output || now.outputName != was.outputName || now.outputOrigin != was.outputOrigin || now.outputKind != was.outputKind)
+        Q_EMIT outputChanged();
+    if (now.outputVolume != was.outputVolume || now.outputMuted != was.outputMuted)
+        Q_EMIT outputVolumeChanged();
+    if (now.input != was.input || now.inputName != was.inputName || now.inputOrigin != was.inputOrigin)
+        Q_EMIT inputChanged();
+    if (now.inputVolume != was.inputVolume || now.inputMuted != was.inputMuted)
+        Q_EMIT inputVolumeChanged();
 }
 
 Audio *Audio::create(QQmlEngine *, QJSEngine *)
@@ -104,28 +140,16 @@ bool Audio::outputMuted() const
     return d && d->muted;
 }
 
-QString Audio::outputCard() const
+QString Audio::outputOrigin() const
 {
     const DeviceInfo *d = device(state().outputs);
-    return d ? d->card : QString();
+    return d ? d->origin : QString();
 }
 
-QStringList Audio::outputProfiles() const
-{
-    const DeviceInfo *d = device(state().outputs);
-    return d ? d->profiles : QStringList();
-}
-
-QString Audio::inputCard() const
+QString Audio::inputOrigin() const
 {
     const DeviceInfo *d = device(state().inputs);
-    return d ? d->card : QString();
-}
-
-QStringList Audio::inputProfiles() const
-{
-    const DeviceInfo *d = device(state().inputs);
-    return d ? d->profiles : QStringList();
+    return d ? d->origin : QString();
 }
 
 QString Audio::defaultInput() const
@@ -211,15 +235,26 @@ void Audio::moveStream(quint32 id, const QString &device)
     AudioConnection::instance()->moveStream(id, device, report());
 }
 
-QVariantList Audio::profiles(const QString &card, const QStringList &only) const
+void Audio::setOutputProfile(const QString &profile)
+{
+    if (const QString card = m_outputProfiles->card(); !card.isEmpty())
+        setProfile(card, profile);
+}
+
+void Audio::setInputProfile(const QString &profile)
+{
+    if (const QString card = m_inputProfiles->card(); !card.isEmpty())
+        setProfile(card, profile);
+}
+
+QVariantList Audio::profiles(const QString &card) const
 {
     QVariantList list;
     for (const CardInfo &c : state().cards) {
         if (c.name != card)
             continue;
         for (const ProfileInfo &p : c.profiles)
-            if (only.isEmpty() || only.contains(p.name))
-                list.append(QVariantMap{{QStringLiteral("name"), p.name}, {QStringLiteral("description"), p.description}, {QStringLiteral("available"), p.available}});
+            list.append(QVariantMap{{QStringLiteral("name"), p.name}, {QStringLiteral("description"), p.description}, {QStringLiteral("available"), p.available}});
     }
     return list;
 }

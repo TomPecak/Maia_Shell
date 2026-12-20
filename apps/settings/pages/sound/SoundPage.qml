@@ -8,25 +8,15 @@ import Maia.Apps
 
 import "Texts.js" as Texts
 
-// Maia Settings › Sound, in GNOME's manner: the output (its device, the card's configuration, its
-// volume, over-amplification), the input (its device and volume), and the applications that play
-// with a volume each. Everything comes from Maia.Audio (the audio service); a device plugged in
-// never takes the sound away by itself, the user chooses it here.
+// Maia Settings › Sound, in GNOME's manner: the output (its device, its configuration, its volume,
+// over-amplification), the input (its device, configuration and volume), and the applications that
+// play with a volume each. Everything comes from Maia.Audio (the audio service) as models and
+// properties; the page only draws them and words them. A device plugged in never takes the sound
+// away by itself, the user chooses it here.
 SettingsPage {
     id: page
 
     title: qsTr("Sound")
-
-    // The devices as choices ("Speaker – Raptor Lake-P/U/H cAVS"); the models' revision is the
-    // dependency (a device plugged in, renamed)
-    function choices(model) {
-        const list = []
-        for (let row = 0; model.revision >= 0 && row < model.count; ++row) {
-            const d = model.get(row)
-            list.push({ text: Texts.deviceName(d.name, d.origin), value: d.deviceId })
-        }
-        return list
-    }
 
     // An application's icon: its desktop entry's, found by what the application tells of itself
     // (its id, its program, its name: "Google Chrome" is google-chrome.desktop), else the icon it
@@ -41,12 +31,6 @@ SettingsPage {
         if (name.length === 0)
             return "application-x-executable"
         return name.startsWith("/") ? "file://" + name : name
-    }
-
-    // A device's "Configuration": the profiles of its card its port is in, offered only when there
-    // are several (as GNOME; never "off" nor "pro-audio", the service leaves them out)
-    function profileChoices(card, names) {
-        return Audio.revision >= 0 && names.length > 1 ? Audio.profiles(card, names).map(p => ({ text: p.description, value: p.name })) : []
     }
 
     // --- The service is missing, or the sound server ---
@@ -79,21 +63,24 @@ SettingsPage {
             iconName: Texts.iconFor(Audio.outputKind)
             title: qsTr("Output Device")
 
+            // "Speaker – Raptor Lake-P/U/H cAVS"; a port of another profile among them (chosen,
+            // the service switches the card)
             ComboField {
                 objectName: "outputField"
                 implicitWidth: 340
-                model: page.choices(Audio.outputs)
+                model: Audio.outputs
+                textRole: "name"
+                valueRole: "deviceId"
+                textOf: d => Texts.deviceName(d.name, d.origin)
+                displayText: Texts.deviceName(Audio.outputName, Audio.outputOrigin)
                 value: Audio.defaultOutput
                 onActivated: Audio.setDefault(currentValue)
             }
         }
 
+        // As GNOME: only when the device is in more than one profile
         SettingsCard {
-            id: outputConfiguration
-
-            readonly property var choices: page.profileChoices(Audio.outputCard, Audio.outputProfiles)
-
-            visible: choices.length > 1
+            visible: Audio.outputProfiles.count > 1
             Layout.fillWidth: true
             iconName: "audio-card-symbolic"
             title: qsTr("Configuration")
@@ -101,9 +88,11 @@ SettingsPage {
             ComboField {
                 objectName: "outputProfileField"
                 implicitWidth: 340
-                model: outputConfiguration.choices
-                value: Audio.revision >= 0 ? Audio.activeProfile(Audio.outputCard) : ""
-                onActivated: Audio.setProfile(Audio.outputCard, currentValue)
+                model: Audio.outputProfiles
+                textRole: "description"
+                valueRole: "name"
+                value: Audio.outputProfiles.current
+                onActivated: Audio.setOutputProfile(currentValue)
             }
         }
 
@@ -152,18 +141,18 @@ SettingsPage {
             ComboField {
                 objectName: "inputField"
                 implicitWidth: 340
-                model: page.choices(Audio.inputs)
+                model: Audio.inputs
+                textRole: "name"
+                valueRole: "deviceId"
+                textOf: d => Texts.deviceName(d.name, d.origin)
+                displayText: Texts.deviceName(Audio.inputName, Audio.inputOrigin)
                 value: Audio.defaultInput
                 onActivated: Audio.setDefault(currentValue)
             }
         }
 
         SettingsCard {
-            id: inputConfiguration
-
-            readonly property var choices: page.profileChoices(Audio.inputCard, Audio.inputProfiles)
-
-            visible: choices.length > 1
+            visible: Audio.inputProfiles.count > 1
             Layout.fillWidth: true
             iconName: "audio-card-symbolic"
             title: qsTr("Configuration")
@@ -171,9 +160,11 @@ SettingsPage {
             ComboField {
                 objectName: "inputProfileField"
                 implicitWidth: 340
-                model: inputConfiguration.choices
-                value: Audio.revision >= 0 ? Audio.activeProfile(Audio.inputCard) : ""
-                onActivated: Audio.setProfile(Audio.inputCard, currentValue)
+                model: Audio.inputProfiles
+                textRole: "description"
+                valueRole: "name"
+                value: Audio.inputProfiles.current
+                onActivated: Audio.setInputProfile(currentValue)
             }
         }
 

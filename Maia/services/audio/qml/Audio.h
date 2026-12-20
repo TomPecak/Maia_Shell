@@ -9,12 +9,17 @@
 //
 // Data only: icons and wording are the client's (kind tells what a device is). Volumes: 1.0 is
 // 100 %; a dragged volume shows the value asked for at once.
+//
+// Each group of properties has a signal of its own, sent only when one of them really changed: a
+// volume being dragged does not make bindings to the default device's name or to the profiles run
+// again.
 
 #include <QObject>
 #include <QVariantList>
 #include <QtQml/qqmlregistration.h>
 
 #include "DevicesModel.h"
+#include "ProfilesModel.h"
 #include "StreamsModel.h"
 
 class QQmlEngine;
@@ -30,35 +35,36 @@ class Audio : public QObject
 
     // The service answers; it has the sound server
     Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)
-    Q_PROPERTY(bool available READ available NOTIFY stateChanged)
+    Q_PROPERTY(bool available READ available NOTIFY availableChanged)
     // "PulseAudio (on PipeWire 1.6.2)"
-    Q_PROPERTY(QString server READ server NOTIFY stateChanged)
+    Q_PROPERTY(QString server READ server NOTIFY availableChanged)
     // 1.0, or 1.5 with overAmplification
-    Q_PROPERTY(double maxVolume READ maxVolume NOTIFY stateChanged)
-    Q_PROPERTY(bool overAmplification READ overAmplification WRITE setOverAmplification NOTIFY stateChanged)
+    Q_PROPERTY(double maxVolume READ maxVolume NOTIFY amplificationChanged)
+    Q_PROPERTY(bool overAmplification READ overAmplification WRITE setOverAmplification NOTIFY amplificationChanged)
 
     Q_PROPERTY(MaiaAudio::DevicesModel *outputs READ outputs CONSTANT)
     Q_PROPERTY(MaiaAudio::DevicesModel *inputs READ inputs CONSTANT)
     Q_PROPERTY(MaiaAudio::StreamsModel *streams READ streams CONSTANT)
 
-    // The default output ("" none) and its state
-    Q_PROPERTY(QString defaultOutput READ defaultOutput NOTIFY stateChanged)
-    Q_PROPERTY(QString outputName READ outputName NOTIFY stateChanged)
-    Q_PROPERTY(int outputKind READ outputKind NOTIFY stateChanged)
-    Q_PROPERTY(double outputVolume READ outputVolume NOTIFY stateChanged)
-    Q_PROPERTY(bool outputMuted READ outputMuted NOTIFY stateChanged)
-    // Its card and the usable profiles its port is in (more than one: a "Configuration" to offer)
-    Q_PROPERTY(QString outputCard READ outputCard NOTIFY stateChanged)
-    Q_PROPERTY(QStringList outputProfiles READ outputProfiles NOTIFY stateChanged)
+    // The default output ("" none): which it is, and its volume
+    Q_PROPERTY(QString defaultOutput READ defaultOutput NOTIFY outputChanged)
+    Q_PROPERTY(QString outputName READ outputName NOTIFY outputChanged)
+    // Where it is (its card or product: "Raptor Lake-P/U/H cAVS", "DELL U2725QE")
+    Q_PROPERTY(QString outputOrigin READ outputOrigin NOTIFY outputChanged)
+    Q_PROPERTY(int outputKind READ outputKind NOTIFY outputChanged)
+    Q_PROPERTY(double outputVolume READ outputVolume NOTIFY outputVolumeChanged)
+    Q_PROPERTY(bool outputMuted READ outputMuted NOTIFY outputVolumeChanged)
+    // The profiles its port is in (more than one: a "Configuration" to offer)
+    Q_PROPERTY(MaiaAudio::ProfilesModel *outputProfiles READ outputProfiles CONSTANT)
     // The default input
-    Q_PROPERTY(QString defaultInput READ defaultInput NOTIFY stateChanged)
-    Q_PROPERTY(QString inputName READ inputName NOTIFY stateChanged)
-    Q_PROPERTY(double inputVolume READ inputVolume NOTIFY stateChanged)
-    Q_PROPERTY(bool inputMuted READ inputMuted NOTIFY stateChanged)
-    Q_PROPERTY(QString inputCard READ inputCard NOTIFY stateChanged)
-    Q_PROPERTY(QStringList inputProfiles READ inputProfiles NOTIFY stateChanged)
-    // Grows with every change: bindings that call profiles() or activeProfile() use it as their
-    // dependency
+    Q_PROPERTY(QString defaultInput READ defaultInput NOTIFY inputChanged)
+    Q_PROPERTY(QString inputName READ inputName NOTIFY inputChanged)
+    Q_PROPERTY(QString inputOrigin READ inputOrigin NOTIFY inputChanged)
+    Q_PROPERTY(double inputVolume READ inputVolume NOTIFY inputVolumeChanged)
+    Q_PROPERTY(bool inputMuted READ inputMuted NOTIFY inputVolumeChanged)
+    Q_PROPERTY(MaiaAudio::ProfilesModel *inputProfiles READ inputProfiles CONSTANT)
+    // Grows with every change of the state: bindings that call profiles() or activeProfile() use
+    // it as their dependency (a page uses outputProfiles and inputProfiles instead)
     Q_PROPERTY(int revision READ revision NOTIFY stateChanged)
 
 public:
@@ -78,20 +84,20 @@ public:
     DevicesModel *outputs() const { return m_outputs; }
     DevicesModel *inputs() const { return m_inputs; }
     StreamsModel *streams() const { return m_streams; }
+    ProfilesModel *outputProfiles() const { return m_outputProfiles; }
+    ProfilesModel *inputProfiles() const { return m_inputProfiles; }
 
     QString defaultOutput() const;
     QString outputName() const;
+    QString outputOrigin() const;
     int outputKind() const;
     double outputVolume() const;
     bool outputMuted() const;
-    QString outputCard() const;
-    QStringList outputProfiles() const;
     QString defaultInput() const;
     QString inputName() const;
+    QString inputOrigin() const;
     double inputVolume() const;
     bool inputMuted() const;
-    QString inputCard() const;
-    QStringList inputProfiles() const;
     int revision() const { return m_revision; }
 
     // Any device by its id; a port of another profile (DevicesModel's active false) switches its
@@ -111,24 +117,54 @@ public:
     Q_INVOKABLE void setStreamMuted(quint32 id, bool muted);
     Q_INVOKABLE void moveStream(quint32 id, const QString &device);
 
-    // A card's profiles ([{ name, description, available }]; `only`: those named) and the active one
-    Q_INVOKABLE QVariantList profiles(const QString &card, const QStringList &only = {}) const;
+    // The default output's or input's card to one of its outputProfiles or inputProfiles
+    Q_INVOKABLE void setOutputProfile(const QString &profile);
+    Q_INVOKABLE void setInputProfile(const QString &profile);
+    // Any card's profiles ([{ name, description, available }]) and the active one
+    Q_INVOKABLE QVariantList profiles(const QString &card) const;
     Q_INVOKABLE QString activeProfile(const QString &card) const;
     Q_INVOKABLE void setProfile(const QString &card, const QString &profile);
 
 Q_SIGNALS:
     void connectedChanged();
+    void availableChanged();
+    void amplificationChanged();
+    void outputChanged();
+    void outputVolumeChanged();
+    void inputChanged();
+    void inputVolumeChanged();
+    // Any change of the state (revision)
     void stateChanged();
     // A request failed: its words, for logs
     void requestFailed(const QString &message);
 
 private:
+    // What the properties showed last, to tell what changed
+    struct Seen {
+        bool available = false;
+        QString server;
+        double maxVolume = 1;
+        bool overAmplification = false;
+        QString output, outputName, outputOrigin;
+        int outputKind = Other;
+        double outputVolume = 0;
+        bool outputMuted = false;
+        QString input, inputName, inputOrigin;
+        double inputVolume = 0;
+        bool inputMuted = false;
+    };
+
     const DeviceInfo *device(const QList<DeviceInfo> &devices) const;
+    Seen seen() const;
+    void update();
     AudioConnection::Done report();
 
     DevicesModel *m_outputs;
     DevicesModel *m_inputs;
     StreamsModel *m_streams;
+    ProfilesModel *m_outputProfiles;
+    ProfilesModel *m_inputProfiles;
+    Seen m_seen;
     int m_revision = 0;
 };
 

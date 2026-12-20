@@ -3,7 +3,11 @@ import QtQuick.Templates as T
 
 import LumenFrontend
 
-// Fluent combo box. model: [{ text, value }]; currentValue / indexOfValue() as in Qt Quick Controls.
+// Fluent combo box. model: [{ text, value }], or a list model with textRole and valueRole;
+// currentValue / indexOfValue() as in Qt Quick Controls.
+//
+// textOf: an item's words made of several roles (function (item) → text, item: the row's roles);
+// the box's own text is then displayText, set by the user of the box.
 //
 // value: the item of this value is the current one. Set it instead of binding currentIndex to
 // indexOfValue(): that binding does not follow the model (indexOfValue reads the model the box has
@@ -15,6 +19,7 @@ T.ComboBox {
 
     // undefined: currentIndex is left as it is set
     property var value
+    property var textOf: null
 
     // The row of `value` in the model, read from the model itself: it follows the model and the
     // value both, in whatever order they change
@@ -99,7 +104,7 @@ T.ComboBox {
 
         contentItem: LText {
             leftPadding: Theme.spacingM
-            text: item.modelData[control.textRole]
+            text: control.textOf ? control.textOf(item.modelData) : item.modelData[control.textRole]
             verticalAlignment: Text.AlignVCenter
         }
 

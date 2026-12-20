@@ -9,7 +9,7 @@ volumes, and the applications that play.
 | `contract/audio.capnp` | The contract: the state (devices, streams, cards, over-amplification), the default device, volume, mute, the volume keys' step, an application's volume, mute and move, a card's profile |
 | `service/` | `maia-audio-service` (Rust): the sound server through libpulse (pipewire-pulse, or PulseAudio itself), followed by its events; Maia's own setting in `maia-audio-service.json` |
 | `fake-pulse/` | A fake PulseAudio server for the tests only (`maia-fake-pulse-server`, built with BUILD_TESTING, never installed) |
-| `qml/` | `Maia.Audio` (C++): `Audio` (the default output and input at hand for a volume control or a desktop widget), `DevicesModel` (outputs, inputs), `StreamsModel` (the applications) |
+| `qml/` | `Maia.Audio` (C++): `Audio` (the default output and input at hand for a volume control or a desktop widget), `DevicesModel` (outputs, inputs), `ProfilesModel` (the default device's configurations), `StreamsModel` (the applications); a signal per group of properties, sent only on a real change (a dragged volume runs no other binding) |
 
 **The stack.** PipeWire mixes; WirePlumber decides (links, the default devices the user chose,
 the volumes it remembers, a jack's port when headphones are plugged in); pipewire-pulse speaks the
