@@ -97,6 +97,28 @@ pub fn port_id(card: &str, port: &str) -> String {
     format!("port:{card}:{port}")
 }
 
+/// The jacks of a card something was just plugged into: its headphones' and headsets' ports that
+/// were not available and now are (the outputs first). Not a monitor's HDMI port nor a USB or
+/// Bluetooth device: those never take the sound by themselves. Only a change counts: a jack that
+/// was already in use when the card was first seen is not one.
+pub fn plugged_jacks<'a>(before: &RawCard, now: &'a RawCard) -> Vec<&'a CardPort> {
+    if prop(&now.props, "device.bus") == "bluetooth" {
+        return Vec::new();
+    }
+    let mut plugged: Vec<&CardPort> = now
+        .ports
+        .iter()
+        .filter(|port| {
+            let name = port.name.to_lowercase();
+            (name.contains("headphone") || name.contains("headset"))
+                && port.available == Availability::Yes
+                && before.ports.iter().any(|was| was.name == port.name && was.available == Availability::No)
+        })
+        .collect();
+    plugged.sort_by_key(|port| !port.output);
+    plugged
+}
+
 /// A port id's card and port
 pub fn parse_port_id(id: &str) -> Option<(&str, &str)> {
     let rest = id.strip_prefix("port:")?;
@@ -338,6 +360,45 @@ mod tests {
         assert_eq!(kind(&props(&[("device.bus", "usb"), ("device.form_factor", "headset")]), "analog-output", false), DeviceKind::Headset);
         assert_eq!(kind(&props(&[("device.bus", "usb")]), "analog-output", false), DeviceKind::Usb);
         assert_eq!(kind(&Props::new(), "", false), DeviceKind::Other);
+    }
+
+    #[test]
+    fn a_jack_plugged_in() {
+        let port = |name: &str, output: bool, available: Availability| CardPort {
+            name: name.into(),
+            output,
+            available,
+            ..Default::default()
+        };
+        let card = |headphones: Availability, mic: Availability, hdmi: Availability| RawCard {
+            name: "alsa_card.pci".into(),
+            props: props(&[("device.bus", "pci")]),
+            ports: vec![
+                port("[Out] Speaker", true, Availability::Unknown),
+                port("[In] Headset Mic", false, mic),
+                port("[Out] Headphones", true, headphones),
+                port("[Out] HDMI1", true, hdmi),
+            ],
+            ..Default::default()
+        };
+        let names = |ports: Vec<&CardPort>| ports.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+        use Availability::{No, Unknown, Yes};
+
+        // Headphones with a microphone plugged in: both, the output first
+        let unplugged = card(No, No, No);
+        assert_eq!(names(plugged_jacks(&unplugged, &card(Yes, Yes, No))), ["[Out] Headphones", "[In] Headset Mic"]);
+        // A monitor plugged in takes nothing
+        assert!(plugged_jacks(&unplugged, &card(No, No, Yes)).is_empty());
+        // Nothing changed, unplugged, or not known before: no plug
+        assert!(plugged_jacks(&card(Yes, No, No), &card(Yes, No, No)).is_empty());
+        assert!(plugged_jacks(&card(Yes, No, No), &unplugged).is_empty());
+        assert!(plugged_jacks(&card(Unknown, No, No), &card(Yes, No, No)).is_empty());
+        // A card seen the first time (no ports before)
+        assert!(plugged_jacks(&RawCard::default(), &card(Yes, No, No)).is_empty());
+        // A Bluetooth card's ports come and go with its profile, they are no jacks
+        let mut bluetooth = card(Yes, No, No);
+        bluetooth.props = props(&[("device.bus", "bluetooth")]);
+        assert!(plugged_jacks(&unplugged, &bluetooth).is_empty());
     }
 
     #[test]

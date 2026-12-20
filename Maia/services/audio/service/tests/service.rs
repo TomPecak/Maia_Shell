@@ -352,7 +352,7 @@ fn set_default_request(client: &audio_service::Client, id: &str) -> capnp::capab
 /// card. As in GNOME, both are always there to choose (when plugged in): choosing one of the other
 /// profile switches the card, then makes it the default.
 #[tokio::test(flavor = "current_thread")]
-async fn the_headphones_jack_as_in_gnome() {
+async fn the_headphones_jack() {
     let dir = temp_dir("jack");
     let local = tokio::task::LocalSet::new();
     local
@@ -376,18 +376,29 @@ async fn the_headphones_jack_as_in_gnome() {
             // The microphone is in both profiles ("Configuration"); pro-audio and off are not offered
             assert_eq!(state.inputs[0].profiles.len(), 2);
 
-            // Headphones plugged in: there to choose
+            // Headphones plugged in: they take the sound by themselves (their profile, then the
+            // default), as on Windows; the laptop's speakers stay there to choose
             server.world.borrow_mut().plug_headphones(true);
-            wait_for(&seen, "the headphones plugged in", |s| s.output(&headphones_port).is_some_and(|d| d.available)).await;
-            // Chosen: the card switches to their profile, then they are the default
-            assert_eq!(call!(set_default_request(&client, &headphones_port)), a::ErrorCode::None);
             let state = wait_for(&seen, "the headphones as the default", |s| s.output(fake::HEADPHONES).is_some_and(|d| d.is_default && d.active)).await;
             assert_eq!(server.world.borrow().active_profile(), fake::HEADPHONES_PROFILE);
-            // The laptop's speakers stay there to choose
             let speaker = state.output(&speaker_port).unwrap();
             assert!(speaker.available && !speaker.active);
 
+            // The speakers chosen with the headphones still in: they stay (only plugging in counts)
+            assert_eq!(call!(set_default_request(&client, &speaker_port)), a::ErrorCode::None);
+            wait_for(&seen, "the speakers chosen", |s| s.output(fake::SPEAKER).is_some_and(|d| d.is_default && d.active)).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert!(seen.borrow().last().unwrap().output(fake::SPEAKER).unwrap().is_default);
+            assert_eq!(server.world.borrow().active_profile(), fake::SPEAKER_PROFILE);
+
+            // Out and in again: the headphones again
+            server.world.borrow_mut().plug_headphones(false);
+            wait_for(&seen, "the headphones unplugged", |s| s.output(&headphones_port).is_some_and(|d| !d.available)).await;
+            server.world.borrow_mut().plug_headphones(true);
+            wait_for(&seen, "the headphones again", |s| s.output(fake::HEADPHONES).is_some_and(|d| d.is_default && d.active)).await;
+
             // Unplugged: the headphones are gone from the choices, the speakers are still there
+            // (WirePlumber goes back to them by itself; the fake server does not)
             server.world.borrow_mut().plug_headphones(false);
             wait_for(&seen, "the headphones unplugged", |s| s.output(fake::HEADPHONES).is_some_and(|d| !d.available)).await;
             assert!(seen.borrow().last().unwrap().output(&speaker_port).unwrap().available);
@@ -398,6 +409,28 @@ async fn the_headphones_jack_as_in_gnome() {
 
             // A port that does not exist
             assert_eq!(call!(set_default_request(&client, "port:nope:nope")), a::ErrorCode::NotFound);
+        })
+        .await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn headphones_already_in_at_the_start_take_nothing() {
+    let dir = temp_dir("jack-in");
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let server = FakeServer::start(&dir.join("pulse.sock"), World::laptop()).unwrap();
+            server.world.borrow_mut().plug_headphones(true);
+            let _service = start_service(&dir);
+            let client = connect(&dir).await;
+            let (seen, _subscription) = watch(&client).await;
+            let headphones_port = format!("port:{}:{}", fake::CARD, fake::HEADPHONES_PORT);
+            wait_for(&seen, "the headphones there", |s| s.output(&headphones_port).is_some_and(|d| d.available)).await;
+            // Not a plugging in: the speakers the user had stay
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert!(seen.borrow().last().unwrap().output(fake::SPEAKER).unwrap().is_default);
+            assert_eq!(server.world.borrow().active_profile(), fake::SPEAKER_PROFILE);
         })
         .await;
     let _ = std::fs::remove_dir_all(&dir);

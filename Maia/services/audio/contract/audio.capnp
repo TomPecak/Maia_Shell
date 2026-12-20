@@ -11,9 +11,10 @@
 #
 # The sound server does the work: PipeWire (through pipewire-pulse) or PulseAudio, over the
 # PulseAudio protocol. WirePlumber (or PulseAudio) remembers the volumes and the default devices the
-# user chose and switches a jack's port (headphones plugged in) by itself; the service never
-# changes the default device on its own: a device plugged in (a monitor, a USB headset) does not
-# take the sound away (as in GNOME).
+# user chose. Headphones plugged into a jack take the sound (as on Windows): the service chooses
+# the jack's port as a user would, its card's profile switched when the headphones are in another
+# one; only the plugging in counts. Nothing else plugged in (a monitor, a USB or Bluetooth device)
+# takes the sound away (as in GNOME); the service never changes the default device otherwise.
 #
 # Rules:
 # - A device is identified by `id`: the sound server's name of it ("alsa_output.pci-….HiFi__Speaker__sink"),

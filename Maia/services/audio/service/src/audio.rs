@@ -63,8 +63,15 @@ impl Audio {
     pub fn set_stream(&mut self, info: RawStream) {
         self.streams.insert(info.index, info);
     }
-    pub fn set_card(&mut self, info: RawCard) {
+    /// A card as the server has it now; the ids of the jacks something was just plugged into
+    /// (model::plugged_jacks: headphones, a headset), the outputs first
+    pub fn set_card(&mut self, info: RawCard) -> Vec<String> {
+        let plugged = match self.cards.get(&info.index) {
+            Some(before) => model::plugged_jacks(before, &info).into_iter().map(|port| model::port_id(&info.name, &port.name)).collect(),
+            None => Vec::new(),
+        };
         self.cards.insert(info.index, info);
+        plugged
     }
     pub fn remove_sink(&mut self, index: u32) {
         self.sinks.remove(&index);

@@ -5,6 +5,15 @@
 //! dragged, a device with its card) are sent once, after the event loop's turn. Requests that change
 //! something are done one after the other, in the order they came (a volume set, then
 //! over-amplification turned off: that volume is the one brought back to 100 %).
+//!
+//! Headphones plugged into a jack take the sound, as on Windows and as PulseAudio did: the jack's
+//! port is chosen as a user would choose it (its card switched to a profile with it when needed,
+//! then the default). WirePlumber does not do it when the user once chose the speakers' profile
+//! (it keeps a profile the user chose while it is available), and on laptops whose speakers and
+//! headphones are in two profiles (Intel SOF) that is what the speakers are. Only the plugging in
+//! counts: headphones already there at the start, or the speakers chosen afterwards, stay as they
+//! are. Unplugged, WirePlumber goes back by itself (the profile chosen is no longer available).
+//! Nothing else plugged in (a monitor, a USB or Bluetooth device) takes the sound.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -31,12 +40,14 @@ pub struct Hub {
     listeners: Vec<(u64, listener::Client)>,
     next_listener: u64,
     notify_scheduled: bool,
-    /// A port of another profile chosen as the default: its card is switching; the device is made
-    /// the default once the server tells of it
-    pending_default: Option<PendingDefault>,
+    /// Ports of another profile chosen as the default (by a user, or a jack plugged in): their
+    /// card is switching; each device is made the default once the server tells of it
+    pending_defaults: Vec<PendingDefault>,
+    /// The jacks plugged in during the current batch of events (port ids)
+    plugged: Vec<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct PendingDefault {
     card: u32,
     port: String,
@@ -70,7 +81,8 @@ impl Hub {
             listeners: Vec::new(),
             next_listener: 0,
             notify_scheduled: false,
-            pending_default: None,
+            pending_defaults: Vec::new(),
+            plugged: Vec::new(),
         }))
     }
 
@@ -123,7 +135,9 @@ impl Hub {
         {
             let mut this = hub.borrow_mut();
             this.audio.set_server(&server);
-            cards.into_iter().for_each(|i| this.audio.set_card(i));
+            for card in cards {
+                this.audio.set_card(card);
+            }
             sinks.into_iter().for_each(|i| this.audio.set_sink(i));
             sources.into_iter().for_each(|i| this.audio.set_source(i));
             streams.into_iter().for_each(|i| this.audio.set_stream(i));
@@ -147,10 +161,29 @@ impl Hub {
                     Self::refresh(hub, c, facility, index, removed).await?;
                 }
             }
-            Self::settle_pending_default(hub, c);
+            Self::settle_pending_defaults(hub, c);
+            Self::take_plugged_jacks(hub);
             Self::changed(hub);
         }
         Ok(())
+    }
+
+    /// Jacks plugged in: chosen, in their turn after the requests before them
+    fn take_plugged_jacks(hub: &HubRef) {
+        let plugged = std::mem::take(&mut hub.borrow_mut().plugged);
+        if plugged.is_empty() {
+            return;
+        }
+        let hub = hub.clone();
+        tokio::task::spawn_local(async move {
+            let _turn = Self::turn(&hub).await;
+            for id in plugged {
+                eprintln!("maia-audio-service: plugged in: {id}");
+                if let Err((_, message)) = Self::choose_port(&hub, &id).await {
+                    eprintln!("maia-audio-service: {id} plugged in, not chosen: {message}");
+                }
+            }
+        });
     }
 
     /// One object as the server has it now (gone: dropped)
@@ -188,7 +221,10 @@ impl Hub {
                 let info = if removed { None } else { c.card(index).await? };
                 let mut this = hub.borrow_mut();
                 match info {
-                    Some(info) => this.audio.set_card(info),
+                    Some(info) => {
+                        let plugged = this.audio.set_card(info);
+                        this.plugged.extend(plugged);
+                    }
                     None => this.audio.remove_card(index),
                 }
             }
@@ -239,24 +275,36 @@ impl Hub {
         hub.borrow().connection.clone().ok_or((a::ErrorCode::Unavailable, "no sound server".into()))
     }
 
-    /// The device a pending port became (its card switched): the default now
-    fn settle_pending_default(hub: &HubRef, c: &Connection) {
-        let name = {
-            let this = hub.borrow();
-            let Some(pending) = this.pending_default.as_ref() else { return };
-            match this.audio.device_with_port(pending.card, &pending.port, pending.output) {
-                Some(device) if device.active_port.as_deref() == Some(pending.port.as_str()) => device.name.clone(),
-                _ => return,
-            }
+    /// Another output (or input) chosen: a port still switching is not made the default after it
+    fn forget_pending_default(hub: &HubRef, output: bool) {
+        hub.borrow_mut().pending_defaults.retain(|p| p.output != output);
+    }
+
+    /// The devices pending ports became (their card switched): the defaults now
+    fn settle_pending_defaults(hub: &HubRef, c: &Connection) {
+        let settled: Vec<(String, bool)> = {
+            let mut this = hub.borrow_mut();
+            let this = &mut *this;
+            let audio = &this.audio;
+            let mut settled = Vec::new();
+            this.pending_defaults.retain(|pending| match audio.device_with_port(pending.card, &pending.port, pending.output) {
+                Some(device) if device.active_port.as_deref() == Some(pending.port.as_str()) => {
+                    settled.push((device.name.clone(), pending.output));
+                    false
+                }
+                _ => true,
+            });
+            settled
         };
-        let output = hub.borrow_mut().pending_default.take().map(|p| p.output).unwrap_or(true);
-        let c = c.clone();
-        tokio::task::spawn_local(async move {
-            let done = if output { c.set_default_sink(&name).await } else { c.set_default_source(&name).await };
-            if let Err(error) = done {
-                eprintln!("maia-audio-service: {name} as the default: {error}");
-            }
-        });
+        for (name, output) in settled {
+            let c = c.clone();
+            tokio::task::spawn_local(async move {
+                let done = if output { c.set_default_sink(&name).await } else { c.set_default_source(&name).await };
+                if let Err(error) = done {
+                    eprintln!("maia-audio-service: {name} as the default: {error}");
+                }
+            });
+        }
     }
 
     /// A card's port chosen: the device of the current profile that has it (its port switched to
@@ -287,15 +335,20 @@ impl Hub {
         let c = Self::connection(hub)?;
         match plan {
             Plan::Device { output, index, name, port } => {
+                Self::forget_pending_default(hub, output);
                 if let Some(port) = port {
                     if output { c.set_sink_port(index, &port).await } else { c.set_source_port(index, &port).await }.map_err(failed)?;
                 }
                 if output { c.set_default_sink(&name).await } else { c.set_default_source(&name).await }.map_err(failed)
             }
             Plan::Profile { card, profile, pending } => {
-                hub.borrow_mut().pending_default = Some(pending);
+                {
+                    // The latest choice of an output (or an input) wins
+                    Self::forget_pending_default(hub, pending.output);
+                    hub.borrow_mut().pending_defaults.push(pending);
+                }
                 c.set_card_profile(card, &profile).await.map_err(failed)?;
-                Self::settle_pending_default(hub, &c);
+                Self::settle_pending_defaults(hub, &c);
                 Ok(())
             }
         }
@@ -311,6 +364,7 @@ impl Hub {
             None => return Err(not_found(format!("no device {id}"))),
         };
         let c = Self::connection(hub)?;
+        Self::forget_pending_default(hub, output);
         if output { c.set_default_sink(id).await } else { c.set_default_source(id).await }.map_err(failed)
     }
 

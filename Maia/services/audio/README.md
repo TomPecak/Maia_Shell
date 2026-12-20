@@ -24,9 +24,15 @@ libpulse runs its event loop in a thread of its own; its callbacks only send own
 service's tokio thread (`pulse.rs`). Every change is followed through a subscription; nothing is
 polled. A request whose connection is lost answers at once (unavailable), it never waits forever.
 
-**Policy.** The service never changes the default device by itself: a device plugged in (a monitor
-with speakers, a USB headset) does not take the sound away, as in GNOME; the user chooses it in the
-shell or in Maia Settings › Sound, and WirePlumber remembers the choice. Requests that change
+**Policy.** Headphones plugged into a jack take the sound, as on Windows and as PulseAudio's
+switch-on-port-available did: the service chooses the jack's port as a user would (the card to a
+profile with it, then the default). WirePlumber does not, once the user chose the speakers' profile
+on a card whose speakers and headphones are in two profiles: it keeps a profile the user chose
+while that is available. Only the plugging in counts (headphones in at the start, or the speakers
+chosen with the headphones in, stay as they are); unplugged, WirePlumber goes back by itself.
+Nothing else plugged in (a monitor with speakers, a USB or Bluetooth headset) takes the sound away,
+as in GNOME; the user chooses it in the shell or in Maia Settings › Sound, and WirePlumber
+remembers the choice. Requests that change
 something are done in the order they come. Over-amplification (louder than 100 %, up to 150 %) is
 Maia's setting; turned off, every volume over 100 % goes back to 100 %.
 
