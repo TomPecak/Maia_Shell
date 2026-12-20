@@ -104,6 +104,12 @@ Item {
             // A click at 40 % of the track
             _click(page, slider, slider.leftPadding + slider.availableWidth * 0.4, slider.height / 2)
             tryVerify(() => Math.abs(Audio.outputVolume - 0.4) < 0.03, 5000)
+            // The mouse wheel: 5 % a notch, up and down
+            const before = Audio.outputVolume
+            mouseWheel(slider, slider.width / 2, slider.height / 2, 0, 120)
+            tryVerify(() => Math.abs(Audio.outputVolume - (before + 0.05)) < 0.005, 5000)
+            mouseWheel(slider, slider.width / 2, slider.height / 2, 0, -240)
+            tryVerify(() => Math.abs(Audio.outputVolume - (before - 0.05)) < 0.005, 5000)
             _click(page, find(find(page, "outputVolume"), "muteButton"))
             tryVerify(() => Audio.outputMuted, 5000)
             _click(page, find(find(page, "outputVolume"), "muteButton"))

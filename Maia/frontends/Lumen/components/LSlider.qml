@@ -4,11 +4,17 @@ import QtQuick.Templates as T
 import LumenFrontend
 
 // Fluent style slider: thin track filled with the accent color, round thumb with an accent
-// dot which grows on hover and shrinks while dragged
+// dot which grows on hover and shrinks while dragged.
+//
+// The mouse wheel over it moves it a step per notch (a touchpad's scroll, parts of a step) and
+// tells moved(), as dragging does; at either end the wheel goes on to the page around it. The
+// step: stepSize, 5 % of the range unless the caller sets one (the arrow keys use it too).
 T.Slider {
     id: control
 
     hoverEnabled: true
+    wheelEnabled: true
+    stepSize: (to - from) / 20
     implicitWidth: 200
     implicitHeight: 32
 

@@ -33,6 +33,8 @@ RowLayout {
         Layout.preferredWidth: 220
         from: 0
         to: control.maxVolume
+        // 5 % a notch of the wheel, as the volume keys (also with over-amplification's 150 %)
+        stepSize: 0.05
         value: control.volume
         opacity: control.muted ? 0.5 : 1
         Accessible.name: control.name

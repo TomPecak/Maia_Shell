@@ -167,6 +167,7 @@ FlyoutWindow {
                 Layout.fillWidth: true
                 enabled: quickSettings.hasAudio
                 to: Audio.maxVolume
+                stepSize: 0.05
                 value: quickSettings.hasAudio ? Audio.outputVolume : 0
                 onMoved: Audio.setOutputVolume(value)
                 Accessible.name: qsTr("Volume")
