@@ -24,6 +24,15 @@ pub struct Audio {
     pub over_amplification: bool,
 }
 
+/// What changed on a card: the jacks plugged in and pulled out (port ids, the outputs first), and
+/// the changes in words for the log
+#[derive(Debug, Default, PartialEq)]
+pub struct CardEvents {
+    pub plugged: Vec<String>,
+    pub unplugged: Vec<String>,
+    pub changes: Vec<String>,
+}
+
 /// What a client asks about: a device of either kind
 pub enum Target<'a> {
     Output(&'a RawDevice),
@@ -63,15 +72,17 @@ impl Audio {
     pub fn set_stream(&mut self, info: RawStream) {
         self.streams.insert(info.index, info);
     }
-    /// A card as the server has it now; the ids of the jacks something was just plugged into
-    /// (model::plugged_jacks: headphones, a headset), the outputs first
-    pub fn set_card(&mut self, info: RawCard) -> Vec<String> {
-        let plugged = match self.cards.get(&info.index) {
-            Some(before) => model::plugged_jacks(before, &info).into_iter().map(|port| model::port_id(&info.name, &port.name)).collect(),
-            None => Vec::new(),
+    /// A card as the server has it now; what changed on it (a card seen the first time: nothing)
+    pub fn set_card(&mut self, info: RawCard) -> CardEvents {
+        let events = match self.cards.get(&info.index) {
+            Some(before) => {
+                let ids = |plugged: bool| model::jacks_changed(before, &info, plugged).into_iter().map(|port| model::port_id(&info.name, &port.name)).collect();
+                CardEvents { plugged: ids(true), unplugged: ids(false), changes: model::card_changes(before, &info) }
+            }
+            None => CardEvents::default(),
         };
         self.cards.insert(info.index, info);
-        plugged
+        events
     }
     pub fn remove_sink(&mut self, index: u32) {
         self.sinks.remove(&index);
@@ -201,6 +212,42 @@ impl Audio {
 
     pub fn default_output(&self) -> Option<&RawDevice> {
         self.sinks.values().find(|s| s.name == self.default_sink)
+    }
+
+    /// The default output or input as a choice to come back to: its card's port when it is a
+    /// card's (the speakers' sink goes with their profile, their port stays), else its name
+    pub fn default_choice(&self, output: bool) -> Option<String> {
+        let device = if output {
+            self.sinks.values().find(|s| s.name == self.default_sink)
+        } else {
+            self.sources.values().find(|s| s.name == self.default_source && s.monitor_of.is_none())
+        }?;
+        let card = device.card.and_then(|i| self.cards.get(&i));
+        Some(match (card, device.active_port.as_ref()) {
+            (Some(card), Some(port)) => model::port_id(&card.name, port),
+            _ => device.name.clone(),
+        })
+    }
+
+    /// Whether a choice (default_choice) can be made now: its device or its card's port is there,
+    /// and not unplugged
+    pub fn can_choose(&self, id: &str) -> bool {
+        match self.port(id) {
+            Some((_, port)) => port.available != model::Availability::No,
+            None => self.device(id).is_some(),
+        }
+    }
+
+    /// A card's own speakers (an output) or microphone (an input) as a port id: where the sound
+    /// goes back to when headphones plugged in before Maia started are pulled out
+    pub fn built_in_port(&self, card: &str, output: bool) -> Option<String> {
+        let card = self.card(card)?;
+        let wanted = if output { model::DeviceKind::Speakers } else { model::DeviceKind::Microphone };
+        card.ports
+            .iter()
+            .filter(|p| p.output == output && p.available != model::Availability::No)
+            .find(|p| model::kind(&card.props, &p.name, !p.output) == wanted)
+            .map(|p| model::port_id(&card.name, &p.name))
     }
 
     /// The default output's volume after `steps` steps, on the steps' grid, within 0 and the

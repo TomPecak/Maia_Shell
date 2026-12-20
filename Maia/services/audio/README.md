@@ -29,7 +29,14 @@ switch-on-port-available did: the service chooses the jack's port as a user woul
 profile with it, then the default). WirePlumber does not, once the user chose the speakers' profile
 on a card whose speakers and headphones are in two profiles: it keeps a profile the user chose
 while that is available. Only the plugging in counts (headphones in at the start, or the speakers
-chosen with the headphones in, stay as they are); unplugged, WirePlumber goes back by itself.
+chosen with the headphones in, stay as they are). Pulled out, the sound goes back to where it was
+before they took it (else to the card's own speakers): WirePlumber would keep the headphones'
+profile while a monitor's HDMI port in it is in use, and give the sound to the monitor.
+WirePlumber also pauses media players (MPRIS) whose output goes away, and a profile switch takes the
+outputs away: on PipeWire the service turns that off for the session (`wpctl settings
+linking.pause-playback false`, not saved; `$MAIA_AUDIO_WPCTL` names another wpctl, empty: none;
+never with `$PULSE_SERVER`), so a video goes on, on the new device. The service logs what it sees
+(profiles, jacks, the defaults) in the session's log.
 Nothing else plugged in (a monitor with speakers, a USB or Bluetooth headset) takes the sound away,
 as in GNOME; the user chooses it in the shell or in Maia Settings › Sound, and WirePlumber
 remembers the choice. Requests that change

@@ -97,26 +97,48 @@ pub fn port_id(card: &str, port: &str) -> String {
     format!("port:{card}:{port}")
 }
 
-/// The jacks of a card something was just plugged into: its headphones' and headsets' ports that
-/// were not available and now are (the outputs first). Not a monitor's HDMI port nor a USB or
-/// Bluetooth device: those never take the sound by themselves. Only a change counts: a jack that
-/// was already in use when the card was first seen is not one.
-pub fn plugged_jacks<'a>(before: &RawCard, now: &'a RawCard) -> Vec<&'a CardPort> {
+/// The jacks of a card something was just plugged into (`plugged`) or pulled out of: its
+/// headphones' and headsets' ports that were not available and now are (or the other way round),
+/// the outputs first. Not a monitor's HDMI port nor a USB or Bluetooth device: those never take the
+/// sound by themselves. Only a change counts: a jack that was already in use when the card was
+/// first seen is not one.
+pub fn jacks_changed<'a>(before: &RawCard, now: &'a RawCard, plugged: bool) -> Vec<&'a CardPort> {
     if prop(&now.props, "device.bus") == "bluetooth" {
         return Vec::new();
     }
-    let mut plugged: Vec<&CardPort> = now
+    let (from, to) = if plugged { (Availability::No, Availability::Yes) } else { (Availability::Yes, Availability::No) };
+    let mut jacks: Vec<&CardPort> = now
         .ports
         .iter()
         .filter(|port| {
             let name = port.name.to_lowercase();
             (name.contains("headphone") || name.contains("headset"))
-                && port.available == Availability::Yes
-                && before.ports.iter().any(|was| was.name == port.name && was.available == Availability::No)
+                && port.available == to
+                && before.ports.iter().any(|was| was.name == port.name && was.available == from)
         })
         .collect();
-    plugged.sort_by_key(|port| !port.output);
-    plugged
+    jacks.sort_by_key(|port| !port.output);
+    jacks
+}
+
+/// What changed on a card, in words for the log: its profile, its ports' availability
+pub fn card_changes(before: &RawCard, now: &RawCard) -> Vec<String> {
+    let mut changes = Vec::new();
+    if before.active_profile != now.active_profile {
+        changes.push(format!(
+            "profile {:?} -> {:?}",
+            before.active_profile.as_deref().unwrap_or(""),
+            now.active_profile.as_deref().unwrap_or("")
+        ));
+    }
+    for port in &now.ports {
+        if let Some(was) = before.ports.iter().find(|was| was.name == port.name)
+            && was.available != port.available
+        {
+            changes.push(format!("port {:?} {:?} -> {:?}", port.name, was.available, port.available));
+        }
+    }
+    changes
 }
 
 /// A port id's card and port
@@ -382,11 +404,15 @@ mod tests {
             ..Default::default()
         };
         let names = |ports: Vec<&CardPort>| ports.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+        let plugged_jacks = |before: &RawCard, now: &RawCard| names(jacks_changed(before, now, true));
         use Availability::{No, Unknown, Yes};
 
         // Headphones with a microphone plugged in: both, the output first
         let unplugged = card(No, No, No);
-        assert_eq!(names(plugged_jacks(&unplugged, &card(Yes, Yes, No))), ["[Out] Headphones", "[In] Headset Mic"]);
+        assert_eq!(plugged_jacks(&unplugged, &card(Yes, Yes, No)), ["[Out] Headphones", "[In] Headset Mic"]);
+        // … and pulled out
+        assert_eq!(names(jacks_changed(&card(Yes, Yes, Yes), &card(No, No, Yes), false)), ["[Out] Headphones", "[In] Headset Mic"]);
+        assert!(jacks_changed(&card(Yes, Yes, Yes), &card(Yes, Yes, No), false).is_empty());
         // A monitor plugged in takes nothing
         assert!(plugged_jacks(&unplugged, &card(No, No, Yes)).is_empty());
         // Nothing changed, unplugged, or not known before: no plug

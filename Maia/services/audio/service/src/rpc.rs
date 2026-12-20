@@ -10,10 +10,17 @@
 //! port is chosen as a user would choose it (its card switched to a profile with it when needed,
 //! then the default). WirePlumber does not do it when the user once chose the speakers' profile
 //! (it keeps a profile the user chose while it is available), and on laptops whose speakers and
-//! headphones are in two profiles (Intel SOF) that is what the speakers are. Only the plugging in
-//! counts: headphones already there at the start, or the speakers chosen afterwards, stay as they
-//! are. Unplugged, WirePlumber goes back by itself (the profile chosen is no longer available).
-//! Nothing else plugged in (a monitor, a USB or Bluetooth device) takes the sound.
+//! headphones are in two profiles (Intel SOF) that is what the speakers are. Pulled out, the sound
+//! goes back to where it was before (else to the card's own speakers): WirePlumber would keep the
+//! headphones' profile while a monitor's HDMI port in it is in use, and take the monitor. Only the
+//! plugging in and out count: headphones already there at the start stay as they are, and a device
+//! the user chose afterwards is not taken back. Nothing else plugged in (a monitor, a USB or
+//! Bluetooth device) takes the sound.
+//!
+//! WirePlumber pauses media players (MPRIS) whose output goes away, and a card switching profiles
+//! takes its outputs away: a video in a browser would stop each time headphones go in or out. On
+//! PipeWire the service turns that off for the session (`wpctl settings linking.pause-playback
+//! false`, not saved): the sound moves to the new device and goes on, as on Windows.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -43,8 +50,26 @@ pub struct Hub {
     /// Ports of another profile chosen as the default (by a user, or a jack plugged in): their
     /// card is switching; each device is made the default once the server tells of it
     pending_defaults: Vec<PendingDefault>,
-    /// The jacks plugged in during the current batch of events (port ids)
+    /// The jacks plugged in and pulled out during the current batch of events (port ids)
     plugged: Vec<String>,
+    unplugged: Vec<String>,
+    /// Headphones that took the sound: where it goes back to when they are pulled out
+    taken: Vec<Taken>,
+}
+
+#[derive(Clone, Debug)]
+struct Taken {
+    jack: String,
+    output: bool,
+    /// The default before (Audio::default_choice)
+    previous: String,
+}
+
+/// The default output and input when a batch of events began (Audio::default_choice)
+type Defaults = [Option<String>; 2];
+
+fn direction_index(output: bool) -> usize {
+    if output { 0 } else { 1 }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,6 +108,8 @@ impl Hub {
             notify_scheduled: false,
             pending_defaults: Vec::new(),
             plugged: Vec::new(),
+            unplugged: Vec::new(),
+            taken: Vec::new(),
         }))
     }
 
@@ -141,8 +168,17 @@ impl Hub {
             sinks.into_iter().for_each(|i| this.audio.set_sink(i));
             sources.into_iter().for_each(|i| this.audio.set_source(i));
             streams.into_iter().for_each(|i| this.audio.set_stream(i));
+            eprintln!(
+                "maia-audio-service: {}; output {:?}, input {:?}",
+                this.audio.server,
+                this.audio.default_choice(true).unwrap_or_default(),
+                this.audio.default_choice(false).unwrap_or_default()
+            );
         }
         Self::changed(hub);
+        if server.name.contains("PipeWire") {
+            tokio::task::spawn_local(keep_playing_on_device_changes());
+        }
 
         while let Some(first) = events.recv().await {
             // Every event already waiting, each object once (its last event counts)
@@ -153,6 +189,10 @@ impl Hub {
             if batch.contains(&Event::Gone) {
                 return Ok(());
             }
+            let before: Defaults = {
+                let this = hub.borrow();
+                [this.audio.default_choice(true), this.audio.default_choice(false)]
+            };
             let mut seen = BTreeSet::new();
             for event in batch.into_iter().rev() {
                 if let Event::Changed { facility, index, removed } = event
@@ -162,28 +202,83 @@ impl Hub {
                 }
             }
             Self::settle_pending_defaults(hub, c);
-            Self::take_plugged_jacks(hub);
+            {
+                let this = hub.borrow();
+                for (output, was) in [true, false].into_iter().zip(&before) {
+                    let now = this.audio.default_choice(output);
+                    if now != *was {
+                        let what = if output { "output" } else { "input" };
+                        eprintln!("maia-audio-service: default {what} {:?}", now.unwrap_or_default());
+                    }
+                }
+            }
+            Self::take_jacks(hub, before);
             Self::changed(hub);
         }
         Ok(())
     }
 
-    /// Jacks plugged in: chosen, in their turn after the requests before them
-    fn take_plugged_jacks(hub: &HubRef) {
-        let plugged = std::mem::take(&mut hub.borrow_mut().plugged);
-        if plugged.is_empty() {
+    /// Jacks plugged in and pulled out: handled in their turn, after the requests before them
+    fn take_jacks(hub: &HubRef, before: Defaults) {
+        let (plugged, unplugged) = {
+            let mut this = hub.borrow_mut();
+            (std::mem::take(&mut this.plugged), std::mem::take(&mut this.unplugged))
+        };
+        if plugged.is_empty() && unplugged.is_empty() {
             return;
         }
         let hub = hub.clone();
         tokio::task::spawn_local(async move {
             let _turn = Self::turn(&hub).await;
+            for id in unplugged {
+                Self::jack_pulled_out(&hub, &id, &before).await;
+            }
             for id in plugged {
-                eprintln!("maia-audio-service: plugged in: {id}");
-                if let Err((_, message)) = Self::choose_port(&hub, &id).await {
-                    eprintln!("maia-audio-service: {id} plugged in, not chosen: {message}");
-                }
+                Self::jack_plugged_in(&hub, &id, &before).await;
             }
         });
+    }
+
+    /// Headphones plugged in: chosen; what was the default is remembered for when they go
+    async fn jack_plugged_in(hub: &HubRef, id: &str, before: &Defaults) {
+        let Some(output) = hub.borrow().audio.port(id).map(|(_, port)| port.output) else { return };
+        let previous = before[direction_index(output)].clone().filter(|previous| previous != id);
+        eprintln!("maia-audio-service: plugged in: {id} (the default was {:?})", previous.as_deref().unwrap_or(""));
+        {
+            let mut this = hub.borrow_mut();
+            this.taken.retain(|t| t.jack != id);
+            if let Some(previous) = previous {
+                this.taken.push(Taken { jack: id.to_string(), output, previous });
+            }
+        }
+        if let Err((_, message)) = Self::choose_port(hub, id).await {
+            eprintln!("maia-audio-service: {id} plugged in, not chosen: {message}");
+        }
+    }
+
+    /// Headphones pulled out: when they had the sound, it goes back to where it was before they
+    /// took it (else to the card's own speakers), not to whatever WirePlumber finds
+    async fn jack_pulled_out(hub: &HubRef, id: &str, before: &Defaults) {
+        let Some((card, output)) = hub.borrow().audio.port(id).map(|(card, port)| (card.name.clone(), port.output)) else { return };
+        let taken = {
+            let mut this = hub.borrow_mut();
+            this.taken.iter().position(|t| t.jack == id).map(|i| this.taken.remove(i))
+        };
+        let in_use = before[direction_index(output)].as_deref() == Some(id);
+        if taken.is_none() && !in_use {
+            eprintln!("maia-audio-service: pulled out: {id} (not in use)");
+            return;
+        }
+        let target = {
+            let this = hub.borrow();
+            taken.map(|t| t.previous).filter(|previous| this.audio.can_choose(previous)).or_else(|| this.audio.built_in_port(&card, output))
+        };
+        eprintln!("maia-audio-service: pulled out: {id}, back to {:?}", target.as_deref().unwrap_or(""));
+        if let Some(target) = target
+            && let Err((_, message)) = Self::choose(hub, &target).await
+        {
+            eprintln!("maia-audio-service: {target} not chosen: {message}");
+        }
     }
 
     /// One object as the server has it now (gone: dropped)
@@ -222,8 +317,13 @@ impl Hub {
                 let mut this = hub.borrow_mut();
                 match info {
                     Some(info) => {
-                        let plugged = this.audio.set_card(info);
-                        this.plugged.extend(plugged);
+                        let name = info.name.clone();
+                        let events = this.audio.set_card(info);
+                        for change in &events.changes {
+                            eprintln!("maia-audio-service: {name}: {change}");
+                        }
+                        this.plugged.extend(events.plugged);
+                        this.unplugged.extend(events.unplugged);
                     }
                     None => this.audio.remove_card(index),
                 }
@@ -354,7 +454,27 @@ impl Hub {
         }
     }
 
+    /// A user's choice of the default: headphones pulled out later do not take it back
     pub async fn set_default(hub: &HubRef, id: &str) -> Outcome {
+        let output = {
+            let this = hub.borrow();
+            match this.audio.port(id) {
+                Some((_, port)) => Some(port.output),
+                None => match this.audio.device(id) {
+                    Some(Target::Output(_)) => Some(true),
+                    Some(Target::Input(_)) => Some(false),
+                    None => None,
+                },
+            }
+        };
+        if let Some(output) = output {
+            hub.borrow_mut().taken.retain(|t| t.output != output);
+        }
+        Self::choose(hub, id).await
+    }
+
+    /// A device or a card's port as the default
+    async fn choose(hub: &HubRef, id: &str) -> Outcome {
         if model::parse_port_id(id).is_some() {
             return Self::choose_port(hub, id).await;
         }
@@ -511,6 +631,29 @@ fn write_devices(mut list: capnp::struct_list::Builder<a::device::Owned>, device
         for (j, profile) in d.profiles.iter().enumerate() {
             profiles.set(j as u32, profile);
         }
+    }
+}
+
+/// WirePlumber's own pausing of media players whose output goes away, off for the session (see
+/// the top). wpctl: $MAIA_AUDIO_WPCTL (empty: never), else `wpctl` unless the sound server is one
+/// named by $PULSE_SERVER (not the session's: a test's)
+async fn keep_playing_on_device_changes() {
+    let wpctl = match std::env::var("MAIA_AUDIO_WPCTL") {
+        Ok(path) if path.is_empty() => return,
+        Ok(path) => path,
+        Err(_) if std::env::var_os("PULSE_SERVER").is_some() => return,
+        Err(_) => "wpctl".to_string(),
+    };
+    let done = tokio::process::Command::new(&wpctl)
+        .args(["settings", "linking.pause-playback", "false"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .status()
+        .await;
+    match done {
+        Ok(status) if status.success() => eprintln!("maia-audio-service: media players are not paused when an output goes away"),
+        Ok(status) => eprintln!("maia-audio-service: {wpctl} settings linking.pause-playback false: {status}"),
+        Err(error) => eprintln!("maia-audio-service: {wpctl}: {error}"),
     }
 }
 

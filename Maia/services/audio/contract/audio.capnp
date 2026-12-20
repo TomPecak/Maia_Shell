@@ -13,7 +13,8 @@
 # PulseAudio protocol. WirePlumber (or PulseAudio) remembers the volumes and the default devices the
 # user chose. Headphones plugged into a jack take the sound (as on Windows): the service chooses
 # the jack's port as a user would, its card's profile switched when the headphones are in another
-# one; only the plugging in counts. Nothing else plugged in (a monitor, a USB or Bluetooth device)
+# one; pulled out, the sound goes back to where it was before them (else the card's speakers); only
+# the plugging in and out count. Nothing else plugged in (a monitor, a USB or Bluetooth device)
 # takes the sound away (as in GNOME); the service never changes the default device otherwise.
 #
 # Rules:

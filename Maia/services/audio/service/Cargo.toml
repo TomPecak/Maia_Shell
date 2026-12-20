@@ -18,7 +18,7 @@ path = "src/main.rs"
 capnp = "0.27.2"
 capnp-rpc = "0.27.1"
 futures = "0.3.34"
-tokio = { version = "1.54", features = ["rt", "net", "io-util", "macros", "signal", "time", "sync", "fs"] }
+tokio = { version = "1.54", features = ["rt", "net", "io-util", "macros", "signal", "time", "sync", "fs", "process"] }
 tokio-util = { version = "0.7.20", features = ["compat"] }
 # libpulse, the PulseAudio client library (pipewire-pulse on the other side); safe Rust API
 libpulse-binding = "2.30.1"

@@ -133,8 +133,13 @@ fn temp_dir(name: &str) -> PathBuf {
 }
 
 fn start_service(dir: &Path) -> Killed {
+    start_service_with(dir, &[])
+}
+
+fn start_service_with(dir: &Path, env: &[(&str, &Path)]) -> Killed {
     let child = Command::new(env!("CARGO_BIN_EXE_maia-audio-service"))
         .env_clear()
+        .envs(env.iter().copied())
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", dir)
         .env("XDG_RUNTIME_DIR", dir)
@@ -391,21 +396,29 @@ async fn the_headphones_jack() {
             assert!(seen.borrow().last().unwrap().output(fake::SPEAKER).unwrap().is_default);
             assert_eq!(server.world.borrow().active_profile(), fake::SPEAKER_PROFILE);
 
-            // Out and in again: the headphones again
+            // Pulled out then: they did not have the sound, nothing changes
             server.world.borrow_mut().plug_headphones(false);
             wait_for(&seen, "the headphones unplugged", |s| s.output(&headphones_port).is_some_and(|d| !d.available)).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(seen.borrow().last().unwrap().output(fake::SPEAKER).unwrap().is_default);
+
+            // In again: the headphones; out: back to the speakers by themselves (their profile,
+            // then the default), not to the monitor
             server.world.borrow_mut().plug_headphones(true);
             wait_for(&seen, "the headphones again", |s| s.output(fake::HEADPHONES).is_some_and(|d| d.is_default && d.active)).await;
-
-            // Unplugged: the headphones are gone from the choices, the speakers are still there
-            // (WirePlumber goes back to them by itself; the fake server does not)
             server.world.borrow_mut().plug_headphones(false);
-            wait_for(&seen, "the headphones unplugged", |s| s.output(fake::HEADPHONES).is_some_and(|d| !d.available)).await;
-            assert!(seen.borrow().last().unwrap().output(&speaker_port).unwrap().available);
-            // Back to the speakers: their profile, then the default
+            wait_for(&seen, "back to the speakers", |s| s.output(fake::SPEAKER).is_some_and(|d| d.is_default && d.active)).await;
+            assert_eq!(server.world.borrow().active_profile(), fake::SPEAKER_PROFILE);
+
+            // The monitor had the sound: the headphones take it, and give it back to the monitor
+            assert_eq!(call!(set_default_request(&client, fake::HDMI)), a::ErrorCode::None);
+            wait_for(&seen, "the monitor chosen", |s| s.output(fake::HDMI).is_some_and(|d| d.is_default)).await;
+            server.world.borrow_mut().plug_headphones(true);
+            wait_for(&seen, "the headphones over the monitor", |s| s.output(fake::HEADPHONES).is_some_and(|d| d.is_default && d.active)).await;
+            server.world.borrow_mut().plug_headphones(false);
+            wait_for(&seen, "back to the monitor", |s| s.output(fake::HDMI).is_some_and(|d| d.is_default)).await;
             assert_eq!(call!(set_default_request(&client, &speaker_port)), a::ErrorCode::None);
             wait_for(&seen, "the speakers as the default again", |s| s.output(fake::SPEAKER).is_some_and(|d| d.is_default && d.active)).await;
-            assert_eq!(server.world.borrow().active_profile(), fake::SPEAKER_PROFILE);
 
             // A port that does not exist
             assert_eq!(call!(set_default_request(&client, "port:nope:nope")), a::ErrorCode::NotFound);
@@ -431,6 +444,42 @@ async fn headphones_already_in_at_the_start_take_nothing() {
             tokio::time::sleep(Duration::from_millis(500)).await;
             assert!(seen.borrow().last().unwrap().output(fake::SPEAKER).unwrap().is_default);
             assert_eq!(server.world.borrow().active_profile(), fake::SPEAKER_PROFILE);
+
+            // Chosen by the user, then pulled out: the card's own speakers take the sound back
+            assert_eq!(call!(set_default_request(&client, &headphones_port)), a::ErrorCode::None);
+            wait_for(&seen, "the headphones chosen", |s| s.output(fake::HEADPHONES).is_some_and(|d| d.is_default && d.active)).await;
+            server.world.borrow_mut().plug_headphones(false);
+            wait_for(&seen, "back to the speakers", |s| s.output(fake::SPEAKER).is_some_and(|d| d.is_default && d.active)).await;
+        })
+        .await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn media_players_are_not_paused_on_pipewire() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = temp_dir("wpctl");
+    // A wpctl of the test's: it writes down what it was asked
+    let wpctl = dir.join("wpctl");
+    std::fs::write(&wpctl, format!("#!/bin/sh\necho \"$@\" > {}\n", dir.join("wpctl.args").display())).unwrap();
+    std::fs::set_permissions(&wpctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            // The fake server is "PulseAudio (on PipeWire, fake)"
+            let _server = FakeServer::start(&dir.join("pulse.sock"), World::laptop()).unwrap();
+            let _service = start_service_with(&dir, &[("MAIA_AUDIO_WPCTL", &wpctl)]);
+            let client = connect(&dir).await;
+            let (seen, _subscription) = watch(&client).await;
+            wait_for(&seen, "the sound server", |s| s.available).await;
+            for _ in 0..50 {
+                if dir.join("wpctl.args").exists() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            let args = std::fs::read_to_string(dir.join("wpctl.args")).unwrap();
+            assert_eq!(args.trim(), "settings linking.pause-playback false");
         })
         .await;
     let _ = std::fs::remove_dir_all(&dir);
