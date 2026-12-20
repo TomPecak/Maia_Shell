@@ -30,9 +30,20 @@ Image{
         }
     }
 
-    // The user's favourites (the apps service, every shell's): the list on the left
-    FavoritesModel {
-        id: favoriteAppsModel
+    // The applications pinned to the Start menu, the list on the left: XPLuna's own list of the
+    // apps service (scope Frontend; the frontend names itself for now, TODO.md item 9), kept
+    // across sessions. The defaults start it only once: after that the user's choice is kept.
+    PinnedApps {
+        id: pinnedApps
+
+        scope: PinnedApps.Frontend
+        frontend: "org.maia.xpluna"
+        panel: "startMenu"
+        defaults: [
+            "org.maia.files.desktop",
+            ["firefox.desktop", "firefox_firefox.desktop", "org.mozilla.firefox.desktop"],
+            "org.maia.settings.desktop"
+        ]
     }
 
     // Every application, the matches of the search best first (the apps service)
@@ -74,7 +85,7 @@ Image{
             spacing: 4
 
             Repeater {
-                model: favoriteAppsModel
+                model: pinnedApps
 
                 delegate: Rectangle {
                     id: recentAppsDelegate
@@ -162,8 +173,11 @@ Image{
                             active: false
                         }
                         XPMenuItem {
-                            text: "Pin to Start menu"
-                            active: false
+                            text: "Unpin from Start menu"
+                            onTriggered: {
+                                recentAppsContextMenu.close()
+                                pinnedApps.unpin(recentAppsDelegate.appId)
+                            }
                         }
                         XPMenuSeparator{
                         }
@@ -182,7 +196,8 @@ Image{
                         XPMenuItem {
                             text: "Remove from This List"
                             onTriggered: {
-                                favoriteAppsModel.remove(recentAppsDelegate.appId)
+                                recentAppsContextMenu.close()
+                                pinnedApps.unpin(recentAppsDelegate.appId)
                             }
                         }
                         XPMenuItem {
@@ -451,9 +466,13 @@ Image{
 
                         XPMenuItem {
                             id: pinToStartMenuItem
-                            text: "Pin to Start menu"
+                            text: pinnedApps.ids.includes(appsListDelegate.appId) ? "Unpin from Start menu" : "Pin to Start menu"
                             onTriggered: {
-                                favoriteAppsModel.add(appsListDelegate.appId)
+                                contextMenu.close()
+                                if (pinnedApps.ids.includes(appsListDelegate.appId))
+                                    pinnedApps.unpin(appsListDelegate.appId)
+                                else
+                                    pinnedApps.pin(appsListDelegate.appId)
                             }
                         }
 

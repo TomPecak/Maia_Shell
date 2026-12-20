@@ -13,7 +13,7 @@ Maia/frontends/tests/gui/run.py maia-pins  # Maia's dock with its pinned applica
 Maia/frontends/tests/gui/run.py maia-widgets # Maia's widgets: the clock's styles and materials, light and dark
 Maia/frontends/tests/gui/run.py lumen-screens # Lumen on two screens, with the displays service
 Maia/frontends/tests/gui/run.py maia-screens  # Maia (its bottom and top layers) on two screens
-Maia/frontends/tests/gui/run.py ubuntu    # Ubuntu 24.04's launcher and dock
+Maia/frontends/tests/gui/run.py ubuntu    # Ubuntu 24.04's launcher and dock, with real windows
 Maia/frontends/tests/gui/run.py xpluna    # XPLuna's start menu
 ```
 
@@ -27,8 +27,13 @@ What they check:
   "Żółw", the generic name is searched, only the rows in sight are built;
 - what they start: Enter and a click start the application through the apps service, with an
   activation token from the compositor;
-- the favourites (Ubuntu's dock, XPLuna's start menu): none at first, then added and removed
-  through `FavoritesModel`, and started from there;
+- the dock of Ubuntu 24.04 (`ubuntu`; Ubuntu's own list "dock"), as GNOME's dash: the pinned
+  applications and the running ones in one column; a pinned application started from it gets its
+  window on its button, in place, with a running dot; pinned ("Pin to Dash") at the end of the
+  pinned ones and saved; unpinned while it runs its button stays after the pinned ones, unpinned
+  and not running it goes. With real windows, as `lumen-pins`;
+- the start menu's pinned applications (XPLuna; its own list "startMenu"): a list saved empty
+  stays empty, then pinned and unpinned, started from there, saved in XPLuna's list;
 - the pinned applications (Lumen, `lumen-pins`): the taskbar shows the user's pinned list; a
   pinned application started from it gets its window on its own button, in place; the button's
   menu unpins it and closes its window (the button stays, not running); the start menu's menu

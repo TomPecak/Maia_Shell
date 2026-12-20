@@ -3,6 +3,8 @@ import QtQuick.Controls
 import Maia.Apps
 import GnomeFrontend
 
+import "../dock"
+
 Rectangle{
     id: root
     color: "#222222"
@@ -17,9 +19,9 @@ Rectangle{
         source: "../../assets/fonts/NotoSans-Regular.ttf"
     }
 
-    // The user's favourites (the apps service, every shell's): "Pin to Dash" adds one
-    FavoritesModel {
-        id: favoriteAppsModel
+    // The dock's pinned applications: "Pin to Dash" adds one, "Unpin" takes it away
+    DockPins {
+        id: pins
     }
 
     // Every application, the matches of the search best first (the apps service)
@@ -147,19 +149,31 @@ Rectangle{
         width: 209
 
         property string app_id
+        readonly property bool pinned: app_id.length > 0 && pins.ids.includes(app_id)
 
         GMenuItem{
-            active: false
             text: qsTr("New Window")
+            onTriggered: {
+                root.appLaunched()
+                Apps.launch(contextMenu.app_id, [], root.Window.window)
+            }
         }
 
         GMenuSeparator{
         }
 
         GMenuItem{
-            text: qsTr("Pin to Dash")
+            text: contextMenu.pinned ? qsTr("Unpin") : qsTr("Pin to Dash")
             onTriggered: {
-                favoriteAppsModel.add(contextMenu.app_id)
+                const appId = contextMenu.app_id
+                const report = error => {
+                    if (error.length > 0)
+                        console.warn("[Ubuntu] " + appId + ": " + error)
+                }
+                if (contextMenu.pinned)
+                    pins.unpin(appId, report)
+                else
+                    pins.pin(appId, "", report)
             }
         }
 
@@ -172,7 +186,6 @@ Rectangle{
         }
 
         function showMenu(id){
-            console.log("show Menu = " + id)
             contextMenu.app_id = id
             popup()
         }

@@ -53,7 +53,7 @@ FRONTENDS = {
 }
 
 # Frontends tested with windows: the window service on Wayfire (plasma-window-management)
-WITH_WINDOWS = {"lumen-pins", "maia-pins"}
+WITH_WINDOWS = {"lumen-pins", "maia-pins", "ubuntu"}
 
 # Frontends tested on two screens (HEADLESS-1 1280x800, HEADLESS-2 1920x1080) with the displays
 # service on Wayfire (its default layout: the larger one primary at 0,0)
@@ -64,6 +64,9 @@ PINS = {
     "lumen-pins": {"global": {}, "frontends": {"org.maia.lumen": {
         "taskbar": ["probe-window.desktop", "probe-zebra.desktop"], "startMenu": ["probe-turtle.desktop"]}}},
     "maia-pins": {"global": {}, "frontends": {"org.maia.maia": {"dock": ["probe-window.desktop", "probe-zebra.desktop"]}}},
+    "ubuntu": {"global": {}, "frontends": {"org.maia.ubuntu": {"dock": ["probe-window.desktop", "probe-zebra.desktop"]}}},
+    # Saved empty: the defaults (Maia Files, Firefox, Maia Settings) are not the test's
+    "xpluna": {"global": {}, "frontends": {"org.maia.xpluna": {"startMenu": []}}},
 }
 
 # Fake applications: they write how they were started (name, activation token)

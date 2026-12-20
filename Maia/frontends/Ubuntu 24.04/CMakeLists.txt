@@ -26,6 +26,7 @@ set(GNOME_QML_FILES
         shell/toppanel/TopPanelContent.qml
         shell/dock/SidePanelWindow.qml
         shell/dock/SidePanelContent.qml
+        shell/dock/DockPins.qml
         shell/controlboard/ControlBoardWindow.qml
         shell/controlboard/ControlBoardContent.qml
         shell/launcher/AppsLauncherWindow.qml

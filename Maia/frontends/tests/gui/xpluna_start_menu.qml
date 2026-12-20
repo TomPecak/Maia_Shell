@@ -25,9 +25,13 @@ Window {
         y: 40
     }
 
-    // What "Pin to Start menu" and "Remove from This List" do, without their menus
-    FavoritesModel {
+    // What "Pin to Start menu" and "Unpin from Start menu" do, without their menus: the same list
+    PinnedApps {
         id: favorites
+
+        scope: PinnedApps.Frontend
+        frontend: "org.maia.xpluna"
+        panel: "startMenu"
     }
 
     function report(n, data) {
@@ -55,10 +59,10 @@ Window {
             return
         }
         case "favorite":
-            favorites.add(arg)
+            favorites.pin(arg)
             break
         case "unfavorite":
-            favorites.remove(arg)
+            favorites.unpin(arg)
             break
         case "shot":
             win.contentItem.grabToImage(r => { r.saveToFile(arg); report(n, arg) })

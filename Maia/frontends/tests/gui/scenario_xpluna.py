@@ -1,5 +1,7 @@
-"""XPLuna: the start menu shows the favourites and starts them, and
-lists every application (run.py)"""
+"""XPLuna: the start menu shows its pinned applications (XPLuna's own list "startMenu") and
+starts them, and lists every application (run.py)"""
+import json
+import os
 import time
 
 
@@ -12,7 +14,7 @@ def run(h, check):
         except TimeoutError:
             pass
         time.sleep(0.1)
-    check(st["ids"] == [] and st["favorites"]["count"] == 0, "no favourites at first", st["ids"])
+    check(st["ids"] == [] and st["favorites"]["count"] == 0, "a list saved empty stays empty", st["ids"])
     h.cmd("favorite", "probe-turtle.desktop")
     time.sleep(0.4)
     st = h.cmd("state")
@@ -32,3 +34,7 @@ def run(h, check):
     time.sleep(0.4)
     st = h.cmd("state")
     check(st["favorites"]["names"] == ["Probe Zebra"], "a removed one leaves it", st["favorites"]["names"])
+    with open(os.path.join(h.work, "maia-config", "maia-apps-service.json")) as f:
+        saved = json.load(f)
+    check(saved["pins"]["frontends"]["org.maia.xpluna"]["startMenu"] == ["probe-zebra.desktop"] and saved["favorites"] == [],
+          "saved in XPLuna's own list, not in the favourites", saved)
