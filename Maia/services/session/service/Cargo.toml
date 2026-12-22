@@ -23,6 +23,8 @@ tokio-util = { version = "0.7.20", features = ["compat"] }
 zbus = { version = "5.19", default-features = false, features = ["tokio"] }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
+# The frontends' metadata.json and the service's own settings (maia-session-service.json)
+serde_json = "1"
 toml = { version = "1.1", default-features = false, features = ["parse", "serde"] }
 # The autostart: desktop entries (Maia/services/shared/desktop), the session's languages
 # (Maia/services/shared/mime), the directories followed with inotify

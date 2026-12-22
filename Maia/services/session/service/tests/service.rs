@@ -18,6 +18,7 @@ use tokio_util::compat::TokioAsyncReadCompatExt;
 
 use maia_session::session_capnp::{self as s, session_listener, session_service};
 use maia_session::autostart_capnp::{self as a, autostart, entries_listener};
+use maia_session::frontends_capnp::{self as f, frontends_service};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -103,6 +104,9 @@ impl Setup {
             .env("MAIA_SESSION_SOCKET", dir.join("s.sock"))
             // Never the autostart socket of the session this test runs in
             .env("MAIA_AUTOSTART_SOCKET", dir.join("a.sock"))
+            .env("MAIA_FRONTENDS_SOCKET", dir.join("f.sock"))
+            // Never the user's settings
+            .env("MAIA_CONFIG_DIR", dir.join("config"))
             .env("MAIA_SESSION_BACKEND", "fake")
             .env("MAIA_SESSION_TEST", "1")
             .env("MAIA_VERSION", "0.0.test")
@@ -872,4 +876,273 @@ fn a_session_with_logind_ends_cleanly() {
     // The D-Bus connection goes with the session, not in a panic after it
     assert!(!setup.service_log().contains("panicked"), "{}", setup.service_log());
     assert_eq!(code, 0, "{}", setup.service_log());
+}
+
+// --- Frontends ---
+
+/// A fake shell: says which frontend it runs, runs until SIGTERM; the frontend "org.maia.crash"
+/// ends at once
+const SHELL: &str = r#"#!/bin/sh
+LOG="$1"
+echo "shell $$ $MAIA_FRONTEND $MAIA_FRONTEND_ENTRY" >> "$LOG"
+[ "$MAIA_FRONTEND" = org.maia.crash ] && exit 3
+trap 'echo "shell-stop $$ $MAIA_FRONTEND" >> "$LOG"; exit 0' TERM
+while :; do sleep 0.05; done
+"#;
+
+/// Frontends in <dir>/frontends: each a directory with its metadata.json and shell
+fn install_frontends(dir: &Path, frontends: &[(&str, &str)]) {
+    for (id, name) in frontends {
+        let path = dir.join("frontends").join(name);
+        std::fs::create_dir_all(path.join("shell")).unwrap();
+        std::fs::write(path.join("shell/Main.qml"), "import QtQuick\nItem {}\n").unwrap();
+        std::fs::write(
+            path.join("metadata.json"),
+            format!(r#"{{ "KPlugin": {{ "Id": "{id}", "Name": "{name}", "FormFactors": ["desktop"] }}, "X-Maia-Entry": "shell/Main.qml" }}"#),
+        )
+        .unwrap();
+    }
+}
+
+fn frontends_session(chosen: Option<&str>) -> Setup {
+    let processes = "[frontends]\ndirectories = [\"%D/frontends\"]\ndefault = \"org.maia.a\"\nswitch_timeout = 2\n\
+                     [[process]]\nname = \"shell\"\nkind = \"shell\"\ncommand = [\"sh\", \"%D/shell.sh\", \"%L\"]\nrestart = \"always\"\n";
+    let chosen = chosen.map(str::to_string);
+    let mut setup = Setup::start_prepared("", "", &[], |dir| {
+        install_frontends(dir, &[("org.maia.a", "Alpha"), ("org.maia.b", "Beta"), ("org.maia.crash", "Crash")]);
+        std::fs::write(dir.join("shell.sh"), SHELL).unwrap();
+        if let Some(chosen) = chosen {
+            std::fs::create_dir_all(dir.join("config")).unwrap();
+            std::fs::write(dir.join("config/maia-session-service.json"), format!(r#"{{ "frontend": "{chosen}" }}"#)).unwrap();
+        }
+        Vec::new()
+    });
+    // The manifest again, with the frontends (the paths are the test's)
+    let _ = setup.service.kill();
+    let _ = setup.service.wait();
+    let manifest = std::fs::read_to_string(setup.dir.join("session.toml")).unwrap()
+        + &processes.replace("%D", &setup.dir.display().to_string()).replace("%L", &setup.dir.join("log").display().to_string());
+    std::fs::write(setup.dir.join("session.toml"), manifest).unwrap();
+    std::fs::write(setup.dir.join("log"), "").unwrap();
+    setup.service = restart_service(&setup.dir);
+    setup
+}
+
+/// The service of a test's directory started again (the same environment as Setup's)
+fn restart_service(dir: &Path) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_maia-session-service"))
+        .args(["--compositor", "fake"])
+        .env("MAIA_SESSION_MANIFEST", dir.join("session.toml"))
+        .env("MAIA_SESSION_SOCKET", dir.join("s.sock"))
+        .env("MAIA_AUTOSTART_SOCKET", dir.join("a.sock"))
+        .env("MAIA_FRONTENDS_SOCKET", dir.join("f.sock"))
+        .env("MAIA_CONFIG_DIR", dir.join("config"))
+        .env("MAIA_SESSION_BACKEND", "fake")
+        .env("MAIA_SESSION_TEST", "1")
+        .env("MAIA_VERSION", "0.0.test")
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+        .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent")
+        .env("WAYLAND_DISPLAY", "wayland-outer")
+        .env("DISPLAY", ":0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(std::fs::OpenOptions::new().create(true).append(true).open(dir.join("service.log")).unwrap())
+        .spawn()
+        .expect("the service")
+}
+
+#[derive(Clone, Debug, Default)]
+struct FrontendsHeard {
+    ids: Vec<String>,
+    active: String,
+    pending: String,
+    phase: Option<f::Phase>,
+}
+
+struct FrontendsListener(Rc<RefCell<FrontendsHeard>>);
+
+impl f::listener::Server for FrontendsListener {
+    async fn changed(self: Rc<Self>, params: f::listener::ChangedParams, _: f::listener::ChangedResults) -> Result<(), capnp::Error> {
+        let state = params.get()?.get_state()?;
+        let mut heard = self.0.borrow_mut();
+        heard.ids = state.get_frontends()?.iter().map(|f| Ok(f.get_id()?.to_string()?)).collect::<capnp::Result<_>>()?;
+        heard.active = state.get_active()?.to_string()?;
+        heard.pending = state.get_pending()?.to_string()?;
+        heard.phase = Some(state.get_phase()?);
+        Ok(())
+    }
+}
+
+struct FrontendsClient {
+    service: frontends_service::Client,
+    heard: Rc<RefCell<FrontendsHeard>>,
+    _subscription: f::subscription::Client,
+}
+
+async fn connect_frontends(socket: &Path) -> FrontendsClient {
+    let start = Instant::now();
+    let stream = loop {
+        match tokio::net::UnixStream::connect(socket).await {
+            Ok(stream) => break stream,
+            Err(_) if start.elapsed() < TIMEOUT => tokio::time::sleep(Duration::from_millis(20)).await,
+            Err(error) => panic!("{}: {error}", socket.display()),
+        }
+    };
+    let (reader, writer) = stream.compat().split();
+    let network = Box::new(twoparty::VatNetwork::new(
+        futures::io::BufReader::new(reader),
+        futures::io::BufWriter::new(writer),
+        rpc_twoparty_capnp::Side::Client,
+        Default::default(),
+    ));
+    let mut rpc_system = RpcSystem::new(network, None);
+    let service: frontends_service::Client = rpc_system.bootstrap(rpc_twoparty_capnp::Side::Server);
+    tokio::task::spawn_local(async move {
+        let _ = rpc_system.await;
+    });
+    let heard = Rc::new(RefCell::new(FrontendsHeard::default()));
+    let mut request = service.watch_request();
+    request.get().set_listener(capnp_rpc::new_client(FrontendsListener(heard.clone())));
+    let subscription = request.send().promise.await.unwrap().get().unwrap().get_subscription().unwrap();
+    FrontendsClient { service, heard, _subscription: subscription }
+}
+
+impl FrontendsClient {
+    async fn wait<F: Fn(&FrontendsHeard) -> bool>(&self, what: &str, condition: F) {
+        let start = Instant::now();
+        while !condition(&self.heard.borrow()) {
+            assert!(start.elapsed() < TIMEOUT, "waiting for {what}: {:?}", self.heard.borrow());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// switchTo, answered when the switch has ended
+    fn switch_to(&self, id: &str) -> impl std::future::Future<Output = f::ErrorCode> + 'static {
+        let mut request = self.service.switch_to_request();
+        request.get().set_id(id);
+        async move { request.send().promise.await.unwrap().get().unwrap().get_result().unwrap().get_error().unwrap() }
+    }
+
+    async fn shown(&self, frontend: &str, pid: u32) {
+        let mut request = self.service.shown_request();
+        request.get().set_frontend(frontend);
+        request.get().set_pid(pid);
+        request.send().promise.await.unwrap();
+    }
+}
+
+impl Setup {
+    /// The pid of the fake shell that runs `frontend` (the last one started for it)
+    fn shell_of(&self, frontend: &str) -> Option<u32> {
+        self.log()
+            .iter()
+            .rev()
+            .filter_map(|l| l.strip_prefix("shell "))
+            .find(|l| l.split(' ').nth(1) == Some(frontend))
+            .and_then(|l| l.split(' ').next()?.parse().ok())
+    }
+
+    async fn wait_shell(&self, frontend: &str, not: Option<u32>) -> u32 {
+        let start = Instant::now();
+        loop {
+            if let Some(pid) = self.shell_of(frontend).filter(|pid| Some(*pid) != not) {
+                return pid;
+            }
+            assert!(start.elapsed() < TIMEOUT, "no shell of {frontend} in {:?}\n{}", self.log(), self.service_log());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    fn chosen(&self) -> String {
+        std::fs::read_to_string(self.dir.join("config/maia-session-service.json")).unwrap_or_default()
+    }
+}
+
+fn alive(pid: u32) -> bool {
+    // Through /proc, without unsafe code; a zombie not reaped yet counts as gone
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
+        && !std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default().contains(") Z ")
+}
+
+#[test]
+fn a_switch_starts_the_new_shell_and_ends_the_old_one_once_it_is_shown() {
+    let setup = frontends_session(None);
+    local(async {
+        let session = connect(&setup.socket()).await;
+        session.running().await;
+        let frontends = connect_frontends(&setup.dir.join("f.sock")).await;
+        // Installed, by name; the default runs, starting until its shell is on screen
+        frontends.wait("the frontends", |h| h.ids == ["org.maia.a", "org.maia.b", "org.maia.crash"]).await;
+        frontends.wait("Alpha starting", |h| h.active == "org.maia.a" && h.phase == Some(f::Phase::Starting)).await;
+        let alpha = setup.wait_shell("org.maia.a", None).await;
+        assert!(setup.log().iter().any(|l| l.ends_with("/frontends/Alpha/shell/Main.qml")), "{:?}", setup.log());
+        frontends.shown("org.maia.a", alpha).await;
+        frontends.wait("Alpha on screen", |h| h.phase == Some(f::Phase::Running)).await;
+
+        // The switch: Beta's shell starts next to Alpha's, which goes once Beta's is on screen
+        let switched = tokio::task::spawn_local(frontends.switch_to("org.maia.b"));
+        let beta = setup.wait_shell("org.maia.b", None).await;
+        frontends.wait("switching", |h| h.phase == Some(f::Phase::Switching) && h.pending == "org.maia.b").await;
+        assert!(alive(alpha), "the old shell runs until the new one is shown");
+        // Another switch meanwhile: busy
+        assert_eq!(frontends.switch_to("org.maia.a").await, f::ErrorCode::Busy);
+        // A shell that is not the switch's: ignored
+        frontends.shown("org.maia.b", 1).await;
+        frontends.shown("org.maia.b", beta).await;
+        assert_eq!(switched.await.unwrap(), f::ErrorCode::None);
+        frontends.wait("Beta active", |h| h.active == "org.maia.b" && h.pending.is_empty() && h.phase == Some(f::Phase::Running)).await;
+        setup.wait_log(&format!("shell-stop {alpha} org.maia.a"));
+        assert!(setup.chosen().contains("org.maia.b"), "{}", setup.chosen());
+        // The session's shell is Beta's now: not started again for Alpha's end
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(setup.log().iter().filter(|l| l.starts_with("shell ")).count(), 2, "{:?}", setup.log());
+        assert_eq!(frontends.switch_to("org.maia.b").await, f::ErrorCode::None);
+
+        // A frontend that is not installed
+        assert_eq!(frontends.switch_to("org.maia.gone").await, f::ErrorCode::NotFound);
+
+        // A new shell that ends at once: Beta's stays
+        assert_eq!(frontends.switch_to("org.maia.crash").await, f::ErrorCode::Failed);
+        frontends.wait("Beta still", |h| h.active == "org.maia.b" && h.phase == Some(f::Phase::Running)).await;
+        assert!(alive(beta));
+
+        // A new shell that never shows itself: ended after switch_timeout, Beta's stays
+        let switched = tokio::task::spawn_local(frontends.switch_to("org.maia.a"));
+        let late = setup.wait_shell("org.maia.a", Some(alpha)).await;
+        assert_eq!(switched.await.unwrap(), f::ErrorCode::Failed);
+        assert!(!alive(late), "the late shell is ended");
+        assert!(alive(beta));
+        assert!(setup.chosen().contains("org.maia.b"));
+
+        // The shell crashes: started again with the active frontend
+        kill_hard(beta);
+        let again = setup.wait_shell("org.maia.b", Some(beta)).await;
+        assert_ne!(again, beta);
+        frontends.wait("starting again", |h| h.phase == Some(f::Phase::Starting)).await;
+        frontends.shown("org.maia.b", again).await;
+        frontends.wait("on screen again", |h| h.phase == Some(f::Phase::Running)).await;
+        assert_eq!(session.logout().await, s::ErrorCode::None);
+    });
+}
+
+/// Ends a process with SIGKILL, through kill(1): the test needs no unsafe code
+fn kill_hard(pid: u32) {
+    Command::new("kill").args(["-KILL", &pid.to_string()]).status().unwrap();
+}
+
+#[test]
+fn the_chosen_frontend_starts_the_session() {
+    // The user's choice
+    let setup = frontends_session(Some("org.maia.b"));
+    local(async {
+        connect(&setup.socket()).await.running().await;
+        setup.wait_shell("org.maia.b", None).await;
+    });
+    drop(setup);
+    // A choice that is not installed (any more): the default
+    let setup = frontends_session(Some("org.maia.gone"));
+    local(async {
+        connect(&setup.socket()).await.running().await;
+        setup.wait_shell("org.maia.a", None).await;
+    });
 }

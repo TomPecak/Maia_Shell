@@ -44,8 +44,21 @@
 #   skip             XDG autostart entries (file names without .desktop) the session never starts.
 #                    The others start once the session runs, as the XDG Autostart Specification has
 #                    them; the ones of a kde-service (`autostart` above) are left to it too.
+#
+# [frontends]
+#   directories      where the frontends are (each a directory with a metadata.json), in this
+#                    order: a frontend of an earlier one hides one of the same id in a later one
+#   default          the frontend a session starts with until the user chooses one (its KPlugin.Id;
+#                    the user's choice is in ${MAIA_CONFIG_DIR}/maia-session-service.json)
+#   switch_timeout   seconds a new shell has to show itself before its switch fails (default 20)
+#   The process of kind "shell" runs the active frontend: it gets MAIA_FRONTEND (the id),
+#   MAIA_FRONTEND_DIR and MAIA_FRONTEND_ENTRY (the QML file of its shell).
 
 version = 1
+
+[frontends]
+directories = ["${MAIA_FRONTENDS_PATH:-${MAIA_PREFIX}/frontends}"]
+default = "org.maia.lumen"
 
 [compositor.kwin]
 command = ["kwin_wayland_wrapper", "--xwayland"]

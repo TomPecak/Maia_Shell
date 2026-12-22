@@ -1,0 +1,13 @@
+{
+    "KPlugin": {
+        "Id": "org.maia.experimental",
+        "Name": "Experimental",
+        "Description": "A test bench of Maia Shell for the behaviour of layer-shell surfaces",
+        "Icon": "applications-development",
+        "Version": "0.2.0",
+        "FormFactors": [
+            "desktop"
+        ]
+    },
+    "X-Maia-Entry": "shell/Main.qml"
+}

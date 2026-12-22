@@ -1,0 +1,14 @@
+{
+    "KPlugin": {
+        "Id": "org.maia.maia",
+        "Name": "Maia",
+        "Description": "A tablet-like shell with a dock, widgets and a control center",
+        "Icon": "preferences-desktop",
+        "Version": "0.2.0",
+        "FormFactors": [
+            "tablet",
+            "desktop"
+        ]
+    },
+    "X-Maia-Entry": "shell/Main.qml"
+}

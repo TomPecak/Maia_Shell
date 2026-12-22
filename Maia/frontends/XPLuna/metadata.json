@@ -1,0 +1,13 @@
+{
+    "KPlugin": {
+        "Id": "org.maia.xpluna",
+        "Name": "XPLuna",
+        "Description": "A classic taskbar and start menu with a blue theme",
+        "Icon": "preferences-desktop",
+        "Version": "0.2.0",
+        "FormFactors": [
+            "desktop"
+        ]
+    },
+    "X-Maia-Entry": "shell/Main.qml"
+}

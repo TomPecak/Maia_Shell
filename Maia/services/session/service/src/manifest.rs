@@ -5,7 +5,7 @@
 //! starts, with the name of the entry.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -100,6 +100,16 @@ struct RawAutostart {
     skip: Vec<String>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFrontends {
+    #[serde(default)]
+    directories: Vec<String>,
+    #[serde(default)]
+    default: String,
+    switch_timeout: Option<u64>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawManifest {
@@ -109,6 +119,19 @@ struct RawManifest {
     process: Vec<RawProcess>,
     #[serde(default)]
     autostart: RawAutostart,
+    #[serde(default)]
+    frontends: RawFrontends,
+}
+
+/// [frontends]: where the frontends are, the one a session starts with when the user chose none
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frontends {
+    /// In their order: a frontend of an earlier one hides one of the same id in a later one
+    pub directories: Vec<PathBuf>,
+    /// An id ("org.maia.lumen"); "" the first one by name
+    pub default: String,
+    /// How long a new shell has to show itself before its switch fails
+    pub switch_timeout: Duration,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -161,6 +184,7 @@ pub struct Manifest {
     /// [autostart] skip: the XDG autostart entries (file names without .desktop) never started,
     /// parts of the desktop Maia stands in for (Plasma's shell)
     pub autostart_skip: Vec<String>,
+    pub frontends: Frontends,
 }
 
 impl Manifest {
@@ -246,7 +270,19 @@ impl Manifest {
                 name: p.name,
             });
         }
-        Ok(Manifest { compositors, processes, autostart_skip: raw.autostart.skip })
+        let frontends = Frontends {
+            directories: xs("frontends", &raw.frontends.directories)?
+                .into_iter()
+                .filter(|d| !d.is_empty())
+                .map(PathBuf::from)
+                .collect(),
+            default: raw.frontends.default,
+            switch_timeout: Duration::from_secs(raw.frontends.switch_timeout.unwrap_or(20).max(1)),
+        };
+        if processes.iter().filter(|p| p.kind == Kind::Shell).count() > 1 {
+            return Err("more than one process of kind \"shell\"".into());
+        }
+        Ok(Manifest { compositors, processes, autostart_skip: raw.autostart.skip, frontends })
     }
 }
 
@@ -305,6 +341,28 @@ mod tests {
         let env_file = manifest.processes.iter().find(|p| p.name == "nested-env-file").unwrap();
         assert!(env_file.runs_under("kwin-nested") && !env_file.runs_under("kwin"));
         assert!(env_file.command[2].contains("> \"$MAIA_NESTED_ENV_FILE\""), "{}", env_file.command[2]);
+        // The frontends: Maia's own, Lumen until the user chooses
+        assert_eq!(manifest.frontends.directories, [PathBuf::from("/opt/Maia/Maia_0.2.0/frontends")]);
+        assert_eq!(manifest.frontends.default, "org.maia.lumen");
+        assert_eq!(manifest.frontends.switch_timeout, Duration::from_secs(20));
+    }
+
+    #[test]
+    fn frontends() {
+        let base = "version = 1\n[compositor.k]\ncommand = [\"k\"]\nready = \"argument\"\n";
+        // None: no frontends, the first one
+        let manifest = Manifest::parse(base, &env).unwrap();
+        assert!(manifest.frontends.directories.is_empty() && manifest.frontends.default.is_empty());
+        let manifest = Manifest::parse(
+            &format!("{base}[frontends]\ndirectories = [\"${{MAIA_FRONTENDS_PATH:-${{HOME}}/f}}\", \"\"]\ndefault = \"org.maia.x\"\nswitch_timeout = 5\n"),
+            &env,
+        )
+        .unwrap();
+        assert_eq!(manifest.frontends.directories, [PathBuf::from("/home/u/f")]);
+        assert_eq!(manifest.frontends.switch_timeout, Duration::from_secs(5));
+        let shell = "[[process]]\nname = \"%\"\nkind = \"shell\"\ncommand = [\"x\"]\n";
+        let e = Manifest::parse(&format!("{base}{}{}", shell.replace('%', "a"), shell.replace('%', "b")), &env).unwrap_err();
+        assert!(e.contains("more than one"), "{e}");
     }
 
     #[test]

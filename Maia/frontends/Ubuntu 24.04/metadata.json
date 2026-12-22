@@ -1,0 +1,13 @@
+{
+    "KPlugin": {
+        "Id": "org.maia.ubuntu",
+        "Name": "Ubuntu 24.04",
+        "Description": "A top bar, a dock on the left and an app launcher, as Ubuntu's desktop",
+        "Icon": "preferences-desktop",
+        "Version": "0.2.0",
+        "FormFactors": [
+            "desktop"
+        ]
+    },
+    "X-Maia-Entry": "shell/Main.qml"
+}

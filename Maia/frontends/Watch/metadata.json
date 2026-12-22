@@ -1,0 +1,13 @@
+{
+    "KPlugin": {
+        "Id": "org.maia.watch",
+        "Name": "Watch",
+        "Description": "A round smartwatch face, a demo of the look and the feel",
+        "Icon": "preferences-system-time",
+        "Version": "0.2.0",
+        "FormFactors": [
+            "watch"
+        ]
+    },
+    "X-Maia-Entry": "shell/Main.qml"
+}

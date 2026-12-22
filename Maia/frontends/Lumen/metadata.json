@@ -1,0 +1,13 @@
+{
+    "KPlugin": {
+        "Id": "org.maia.lumen",
+        "Name": "Lumen",
+        "Description": "A desktop with a taskbar, a start menu and quick settings, in the style of current desktop systems",
+        "Icon": "preferences-desktop",
+        "Version": "0.2.0",
+        "FormFactors": [
+            "desktop"
+        ]
+    },
+    "X-Maia-Entry": "shell/Main.qml"
+}

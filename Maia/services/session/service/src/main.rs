@@ -17,6 +17,8 @@
 //!                          to the session's: …/autostart-$XDG_SESSION_ID.sock for
 //!                          …/session-$XDG_SESSION_ID.sock, …/<name>-autostart.sock for another
 //!                          (a test, a nested session: never the real session's)
+//!   MAIA_FRONTENDS_SOCKET  the socket of the frontends (frontends.capnp); default next to the
+//!                          session's, as the autostart's: …/frontends-$XDG_SESSION_ID.sock
 //!   MAIA_SESSION_AUTOSTART=1  the autostart entries start also in test mode (a test with its own
 //!                          $XDG_CONFIG_HOME and $XDG_CONFIG_DIRS)
 //!   MAIA_SESSION_BACKEND   "logind" (default) or "fake" (nothing reaches the machine)
@@ -122,12 +124,13 @@ fn socket_path(env: &Environment, variable: &str, name: &str) -> PathBuf {
     runtime.join("maia").join(format!("{name}-{id}.sock"))
 }
 
-/// The autostart's socket next to the session's
-fn autostart_socket_next_to(session: &Path) -> PathBuf {
+/// A socket of the service's own next to the session's: session-<id>.sock → <role>-<id>.sock (a
+/// test's or a nested session's name → <name>-<role>.sock)
+fn socket_next_to(session: &Path, role: &str) -> PathBuf {
     let name = session.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let own = match name.strip_prefix("session-") {
-        Some(rest) => format!("autostart-{rest}"),
-        None => format!("{}-autostart.sock", name.strip_suffix(".sock").unwrap_or(&name)),
+        Some(rest) => format!("{role}-{rest}"),
+        None => format!("{}-{role}.sock", name.strip_suffix(".sock").unwrap_or(&name)),
     };
     session.with_file_name(own)
 }
@@ -229,9 +232,17 @@ async fn run(compositor: String, without: Vec<String>) -> Result<i32, Box<dyn st
         .get("MAIA_AUTOSTART_SOCKET")
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| autostart_socket_next_to(&socket));
+        .unwrap_or_else(|| socket_next_to(&socket, "autostart"));
     let autostart_listener = bind(&autostart_socket)?;
     let autostart_inode = std::fs::metadata(&autostart_socket)?.ino();
+    let frontends_socket = env
+        .get("MAIA_FRONTENDS_SOCKET")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| socket_next_to(&socket, "frontends"));
+    let frontends_listener = bind(&frontends_socket)?;
+    let frontends_inode = std::fs::metadata(&frontends_socket)?.ino();
+    let settings_path = maia_session::frontends::settings_file(Path::new(env.get("MAIA_CONFIG_DIR").map(String::as_str).unwrap_or_default()));
 
     let test_mode = env.get("MAIA_SESSION_TEST").is_some_and(|v| v == "1");
     let autostart = !test_mode || env.get("MAIA_SESSION_AUTOSTART").is_some_and(|v| v == "1");
@@ -257,12 +268,14 @@ async fn run(compositor: String, without: Vec<String>) -> Result<i32, Box<dyn st
         without,
         socket_path: socket.clone(),
         autostart_socket: autostart_socket.clone(),
+        frontends_socket: frontends_socket.clone(),
+        settings_path,
         autostart,
         ready_command: session::ready_command(&program.display().to_string()),
         program: program.display().to_string(),
         base_env: env,
     };
-    let code = session::run(config, listener, autostart_listener, hub, &backend).await;
+    let code = session::run(config, listener, autostart_listener, frontends_listener, hub, &backend).await;
 
     // Removed only while still ours (not of a newer instance)
     if std::fs::metadata(&socket).map(|m| m.ino()).ok() == Some(socket_inode) {
@@ -270,6 +283,9 @@ async fn run(compositor: String, without: Vec<String>) -> Result<i32, Box<dyn st
     }
     if std::fs::metadata(&autostart_socket).map(|m| m.ino()).ok() == Some(autostart_inode) {
         let _ = std::fs::remove_file(&autostart_socket);
+    }
+    if std::fs::metadata(&frontends_socket).map(|m| m.ino()).ok() == Some(frontends_inode) {
+        let _ = std::fs::remove_file(&frontends_socket);
     }
     Ok(code)
 }

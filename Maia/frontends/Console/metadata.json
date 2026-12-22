@@ -1,0 +1,13 @@
+{
+    "KPlugin": {
+        "Id": "org.maia.console",
+        "Name": "Console",
+        "Description": "A home screen of large game covers for the TV, a demo of the look and the feel",
+        "Icon": "input-gaming",
+        "Version": "0.2.0",
+        "FormFactors": [
+            "tv"
+        ]
+    },
+    "X-Maia-Entry": "shell/Main.qml"
+}

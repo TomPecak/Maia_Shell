@@ -23,6 +23,9 @@
 //! - `ready`: the ready helper the compositor runs.
 //! - `autostart`, `autostart_rpc`: the XDG autostart entries, started at login, and the contract of
 //!   their settings (../contract/autostart.capnp, its own socket).
+//! - `frontends`, `frontends_rpc`: the frontends installed, the user's choice, and the contract of
+//!   the frontends (../contract/frontends.capnp, its own socket); session.rs runs the shell of the
+//!   active one and switches.
 //!
 //! Everything runs in one thread (tokio current_thread): Cap'n Proto objects are not Send, and the
 //! children must be started by the thread that stays (PR_SET_PDEATHSIG belongs to a thread).
@@ -36,9 +39,16 @@ pub mod autostart_capnp {
     include!(concat!(env!("OUT_DIR"), "/autostart_capnp.rs"));
 }
 
+/// The contract of the frontends (its own socket)
+pub mod frontends_capnp {
+    include!(concat!(env!("OUT_DIR"), "/frontends_capnp.rs"));
+}
+
 pub mod autostart;
 pub mod autostart_rpc;
 pub mod expand;
+pub mod frontends;
+pub mod frontends_rpc;
 pub mod manifest;
 pub mod model;
 pub mod policy;

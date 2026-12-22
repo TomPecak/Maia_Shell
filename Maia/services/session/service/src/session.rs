@@ -10,6 +10,16 @@
 //!              ──► KDE's units ──► the compositor ──► exit
 //! ```
 //!
+//! The shell (the process of kind "shell") runs the active frontend (frontends.rs): it gets its id,
+//! directory and QML entry in its environment. A switch to another frontend:
+//!
+//! ```text
+//!   switchTo(id) ──► the new shell starts next to the old one (phase switching)
+//!                    ├─ it calls shown() ──► it is the shell now; the old one is ended; the choice saved
+//!                    └─ it ends, or does not show itself within switch_timeout ──► it is ended; the
+//!                       old one stays (the answer: failed)
+//! ```
+//!
 //! Everything happens in one thread: the event loop (`run`) handles one Event at a time, and the
 //! longer sequences (the start after the compositor is ready, the end, a power action waiting for
 //! the administrator's password) are local tasks that never hold a borrow across an await.
@@ -25,7 +35,9 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::autostart_rpc::{self, AutostartHubRef, AutostartService};
-use crate::manifest::{Compositor, GiveUpAction, Manifest, Process, Ready, Restart};
+use crate::frontends::{self, Frontend, Settings};
+use crate::frontends_rpc::{self, FrontendsHub, FrontendsHubRef, FrontendsService, Phase};
+use crate::manifest::{Compositor, GiveUpAction, Kind, Manifest, Process, Ready, Restart};
 use crate::model::{AppStart, AppView, ChildKind, ChildState, ChildView, EndAction, Ending, ErrorCode, Initiator, Outcome, Request, State};
 use crate::policy::{Decision, History};
 use crate::power::{Action, Power, PowerError, PowerSignal};
@@ -37,11 +49,11 @@ use crate::rpc::{self, Hub, HubRef, SessionService};
 pub const DISPLAY_VARIABLES: [&str; 4] = ["WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY", "WAYFIRE_SOCKET"];
 
 /// Exported to D-Bus activation (and systemd --user, outside test mode), as the session script did
-const ACTIVATION_VARIABLES: [&str; 19] = [
+const ACTIVATION_VARIABLES: [&str; 20] = [
     "WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP",
     "KDE_FULL_SESSION", "KDE_SESSION_VERSION", "XDG_MENU_PREFIX", "XDG_CONFIG_DIRS", "XDG_DATA_DIRS", "SSH_ASKPASS",
     "SSH_ASKPASS_REQUIRE", "QT_QPA_PLATFORM", "GDK_BACKEND", "QT_WAYLAND_RECONNECT", "MAIA_SESSION_SOCKET",
-    "MAIA_AUTOSTART_SOCKET", "MAIA_COMPOSITOR",
+    "MAIA_AUTOSTART_SOCKET", "MAIA_FRONTENDS_SOCKET", "MAIA_COMPOSITOR",
 ];
 
 const TOOL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -56,6 +68,12 @@ pub enum Event {
     Request(Request, oneshot::Sender<Outcome>),
     /// startApp: the application, or why it was not started
     StartApp(AppStart, oneshot::Sender<Result<AppView, Outcome>>),
+    /// switchTo: answered when the switch has ended
+    SwitchFrontend(String, oneshot::Sender<Outcome>),
+    /// A shell says its frontend is on screen
+    ShellShown { frontend: String, pid: u32 },
+    /// The new shell of the switch `number` has not shown itself in time
+    SwitchTimeout(u64),
     /// The end sequence has finished: leave with this exit code
     Exit(i32),
 }
@@ -71,6 +89,10 @@ pub struct Config {
     pub socket_path: PathBuf,
     /// The socket of the autostart's settings (autostart.capnp)
     pub autostart_socket: PathBuf,
+    /// The socket of the frontends (frontends.capnp)
+    pub frontends_socket: PathBuf,
+    /// The service's own settings (the user's frontend): maia-session-service.json
+    pub settings_path: PathBuf,
     /// The autostart entries start at login: not in test mode (a test or a nested session next to
     /// a real one would start the user's programs again), unless MAIA_SESSION_AUTOSTART=1
     pub autostart: bool,
@@ -114,6 +136,23 @@ pub struct Session {
     next_app: u64,
     /// The autostart entries and their settings' listeners
     autostart: AutostartHubRef,
+    /// The frontends, the active one and who listens
+    frontends: FrontendsHubRef,
+    /// The index of the shell among the children (none: the session runs without one)
+    shell: Option<usize>,
+    /// The frontend the shell runs (and runs again after a crash)
+    active_frontend: Option<Frontend>,
+    /// A switch under way
+    switch: Option<Switch>,
+    switches: u64,
+}
+
+/// A new shell started next to the old one
+struct Switch {
+    number: u64,
+    frontend: Frontend,
+    pid: Pid,
+    reply: oneshot::Sender<Outcome>,
 }
 
 pub type SessionRef = Rc<RefCell<Session>>;
@@ -138,7 +177,16 @@ pub fn ready_command(program: &str) -> String {
 }
 
 impl Session {
-    pub fn new(config: Config, hub: HubRef, events: mpsc::UnboundedSender<Event>, power: Rc<Power>, autostart: AutostartHubRef) -> SessionRef {
+    /// `chosen`: the user's frontend (maia-session-service.json)
+    pub fn new(
+        config: Config,
+        hub: HubRef,
+        events: mpsc::UnboundedSender<Event>,
+        power: Rc<Power>,
+        autostart: AutostartHubRef,
+        frontends: FrontendsHubRef,
+        chosen: Option<String>,
+    ) -> SessionRef {
         let mut children = vec![Child {
             view: ChildView::new(&config.compositor.command[0], ChildKind::Compositor),
             process: None,
@@ -166,6 +214,18 @@ impl Session {
         for child in &children {
             Hub::set_child(&hub, child.view.clone());
         }
+        let shell = children.iter().position(|c| c.process.as_ref().is_some_and(|p| p.kind == Kind::Shell));
+        let active_frontend =
+            frontends::starting(&frontends.view().frontends, chosen.as_deref(), &config.manifest.frontends.default).cloned();
+        match (&active_frontend, shell) {
+            (Some(frontend), _) => log(format!("frontend: {} ({})", frontend.id, frontend.directory.display())),
+            (None, Some(_)) => log("no frontend is installed: the shell has nothing to show"),
+            (None, None) => {}
+        }
+        FrontendsHub::change(&frontends, |view| {
+            view.active = active_frontend.as_ref().map(|f| f.id.clone()).unwrap_or_default();
+            view.phase = if shell.is_some() { Phase::Starting } else { Phase::None };
+        });
         Rc::new(RefCell::new(Session {
             config,
             hub,
@@ -181,6 +241,11 @@ impl Session {
             apps: BTreeMap::new(),
             next_app: 1,
             autostart,
+            frontends,
+            shell,
+            active_frontend,
+            switch: None,
+            switches: 0,
         }))
     }
 
@@ -210,6 +275,9 @@ impl Session {
             for name in &process.unset_environment {
                 env.remove(name);
             }
+            if process.kind == Kind::Shell {
+                shell_variables(&mut env, self.active_frontend.as_ref());
+            }
         }
         env
     }
@@ -217,6 +285,7 @@ impl Session {
     fn session_variables(&self, env: &mut Environment) {
         env.insert("MAIA_SESSION_SOCKET".into(), self.config.socket_path.display().to_string());
         env.insert("MAIA_AUTOSTART_SOCKET".into(), self.config.autostart_socket.display().to_string());
+        env.insert("MAIA_FRONTENDS_SOCKET".into(), self.config.frontends_socket.display().to_string());
         env.insert("MAIA_COMPOSITOR".into(), self.config.compositor.name.clone());
         env.remove("MAIA_SESSION_SCRIPT");
         env.remove("MAIA_SESSION_HELPER");
@@ -233,6 +302,18 @@ impl Session {
         env.insert("MAIA_SESSION_HELPER".into(), READY_HELPER.into());
         env.extend(self.config.compositor.environment.clone());
         env
+    }
+}
+
+/// The frontend a shell runs: its id, directory and QML entry (none installed: none of them)
+fn shell_variables(env: &mut Environment, frontend: Option<&Frontend>) {
+    for name in ["MAIA_FRONTEND", "MAIA_FRONTEND_DIR", "MAIA_FRONTEND_ENTRY"] {
+        env.remove(name);
+    }
+    if let Some(frontend) = frontend {
+        env.insert("MAIA_FRONTEND".into(), frontend.id.clone());
+        env.insert("MAIA_FRONTEND_DIR".into(), frontend.directory.display().to_string());
+        env.insert("MAIA_FRONTEND_ENTRY".into(), frontend.entry.display().to_string());
     }
 }
 
@@ -470,18 +551,24 @@ fn wait_for(session: &SessionRef, pid: Pid) -> oneshot::Receiver<Exit> {
     receiver
 }
 
+/// A process's program (the first of `search` that is executable, else its command's) and arguments
+fn command_of(process: &Process) -> (String, Vec<String>) {
+    let mut program = process.command[0].clone();
+    if !process.search.is_empty() {
+        if let Some(found) = procs::first_executable(&process.search) {
+            program = found;
+        }
+    }
+    (program, process.command[1..].to_vec())
+}
+
 fn spawn_child(session: &SessionRef, index: usize) {
     let (name, program, args, env) = {
         let this = session.borrow();
         let child = &this.children[index];
         let process = child.process.as_ref().expect("a process");
-        let mut program = process.command[0].clone();
-        if !process.search.is_empty() {
-            if let Some(found) = procs::first_executable(&process.search) {
-                program = found;
-            }
-        }
-        (process.name.clone(), program, process.command[1..].to_vec(), this.child_env(Some(process)))
+        let (program, args) = command_of(process);
+        (process.name.clone(), program, args, this.child_env(Some(process)))
     };
     match procs::spawn(&name, &program, &args, &env, Output::Forward) {
         Ok(pid) => {
@@ -492,6 +579,10 @@ fn spawn_child(session: &SessionRef, index: usize) {
             child.view.state = ChildState::Running;
             child.generation += 1;
             this.publish(index);
+            // The shell (its start, again after a crash): on screen once it says so
+            if this.shell == Some(index) && this.switch.is_none() {
+                FrontendsHub::change(&this.frontends, |view| view.phase = Phase::Starting);
+            }
         }
         Err(error) => {
             log(format!("cannot start {name} ({program}): {error}"));
@@ -504,6 +595,11 @@ fn spawn_child(session: &SessionRef, index: usize) {
 
 fn reaped(session: &SessionRef, exits: Vec<(Pid, Exit)>) {
     for (pid, exit) in exits {
+        // The new shell of a switch, before it showed itself
+        if session.borrow().switch.as_ref().is_some_and(|s| s.pid == pid) {
+            procs::signal_group(pid, libc::SIGTERM);
+            switch_failed(session, format!("the new shell ended ({})", exit.describe()));
+        }
         let index = session.borrow().children.iter().position(|c| c.view.pid == pid as u32 && pid > 0);
         if let Some(index) = index {
             {
@@ -735,6 +831,183 @@ fn power_signal(session: &SessionRef, signal: PowerSignal) {
     }
 }
 
+// --- Frontends ---
+
+/// switchTo: the shell of `id` starts next to the running one; answered when the switch has ended
+fn switch_frontend(session: &SessionRef, id: String, reply: oneshot::Sender<Outcome>) {
+    let (frontend, shell) = {
+        let this = session.borrow();
+        if this.state != State::Running {
+            let _ = reply.send(Outcome::error(ErrorCode::Busy, "the session is not running"));
+            return;
+        }
+        if this.switch.is_some() {
+            let _ = reply.send(Outcome::error(ErrorCode::Busy, "another switch is under way"));
+            return;
+        }
+        let Some(frontend) = this.frontends.find(&id) else {
+            let _ = reply.send(Outcome::error(ErrorCode::NotFound, format!("no frontend {id}")));
+            return;
+        };
+        (frontend, this.shell)
+    };
+    let running = shell.map(|index| session.borrow().children[index].view.pid).filter(|pid| *pid > 0);
+    let (Some(index), Some(_)) = (shell, running) else {
+        // No shell running now (none in this session, or between its crash and its restart): the
+        // choice is what the next one runs
+        log(format!("switch to {id}: no shell runs, it is the frontend of the next one"));
+        activate(session, frontend);
+        let _ = reply.send(Outcome::ok());
+        return;
+    };
+    if session.borrow().active_frontend.as_ref().is_some_and(|f| f.id == id) {
+        let _ = reply.send(Outcome::ok());
+        return;
+    }
+    let (name, program, args, env, timeout) = {
+        let this = session.borrow();
+        let process = this.children[index].process.as_ref().expect("the shell's process");
+        let (program, args) = command_of(process);
+        let mut env = this.child_env(Some(process));
+        shell_variables(&mut env, Some(&frontend));
+        (process.name.clone(), program, args, env, this.config.manifest.frontends.switch_timeout)
+    };
+    let pid = match procs::spawn(&name, &program, &args, &env, Output::Forward) {
+        Ok(pid) => pid,
+        Err(error) => {
+            let _ = reply.send(Outcome::error(ErrorCode::Failed, format!("{program}: {error}")));
+            return;
+        }
+    };
+    log(format!("switching to {id}: its shell started (pid {pid}), next to the one of the active frontend"));
+    let (number, events, frontends) = {
+        let mut this = session.borrow_mut();
+        this.switches += 1;
+        let number = this.switches;
+        this.switch = Some(Switch { number, frontend, pid, reply });
+        (number, this.events.clone(), this.frontends.clone())
+    };
+    FrontendsHub::change(&frontends, |view| {
+        view.pending = id.clone();
+        view.phase = Phase::Switching;
+    });
+    tokio::task::spawn_local(async move {
+        tokio::time::sleep(timeout).await;
+        let _ = events.send(Event::SwitchTimeout(number));
+    });
+}
+
+/// `frontend` is the active one: the shell runs it (and runs it again after a crash), the next
+/// login starts with it
+fn activate(session: &SessionRef, frontend: Frontend) {
+    let (frontends, path) = {
+        let mut this = session.borrow_mut();
+        this.active_frontend = Some(frontend.clone());
+        (this.frontends.clone(), this.config.settings_path.clone())
+    };
+    FrontendsHub::change(&frontends, |view| view.active = frontend.id.clone());
+    let settings = Settings { frontend: frontend.id };
+    tokio::task::spawn_local(async move {
+        let saved = tokio::task::spawn_blocking(move || frontends::save_settings(&path, &settings)).await;
+        match saved {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => log(format!("the frontend is not remembered: {error}")),
+            Err(error) => log(format!("the frontend is not remembered: {error}")),
+        }
+    });
+}
+
+/// A shell says its frontend is on screen: the session's shell started, or the new shell of a
+/// switch, which takes the old one's place
+fn shell_shown(session: &SessionRef, frontend: String, pid: u32) {
+    let switched = session.borrow().switch.as_ref().is_some_and(|s| s.pid == pid as Pid && s.frontend.id == frontend);
+    if switched {
+        let (switch, index) = {
+            let mut this = session.borrow_mut();
+            (this.switch.take().expect("a switch"), this.shell.expect("a shell"))
+        };
+        let (old, timeout) = {
+            let mut this = session.borrow_mut();
+            let child = &mut this.children[index];
+            let old = child.view.pid as Pid;
+            child.view.pid = pid;
+            child.view.state = ChildState::Running;
+            // An outdated restart of the old one does nothing
+            child.generation += 1;
+            let timeout = child.process.as_ref().map(|p| p.stop_timeout).unwrap_or(Duration::from_secs(5));
+            this.publish(index);
+            (old, timeout)
+        };
+        log(format!("{frontend} is on screen (pid {pid}): the shell of the frontend before it ends"));
+        activate(session, switch.frontend);
+        let frontends = session.borrow().frontends.clone();
+        FrontendsHub::change(&frontends, |view| {
+            view.pending.clear();
+            view.phase = Phase::Running;
+        });
+        let _ = switch.reply.send(Outcome::ok());
+        if old > 0 {
+            let session = session.clone();
+            tokio::task::spawn_local(async move { stop_pid(&session, old, timeout).await });
+        }
+        return;
+    }
+    let (index, active) = {
+        let this = session.borrow();
+        (this.shell, this.active_frontend.as_ref().map(|f| f.id.clone()))
+    };
+    let ours = index.is_some_and(|i| session.borrow().children[i].view.pid == pid);
+    if ours && active.as_deref() == Some(frontend.as_str()) {
+        log(format!("{frontend} is on screen (pid {pid})"));
+        let frontends = session.borrow().frontends.clone();
+        let switching = session.borrow().switch.is_some();
+        if !switching {
+            FrontendsHub::change(&frontends, |view| view.phase = Phase::Running);
+        }
+    } else {
+        log(format!("shown: {frontend} (pid {pid}) is not a shell of this session, ignored"));
+    }
+}
+
+/// The new shell of a switch ended or did not show itself: the old one stays
+fn switch_failed(session: &SessionRef, why: String) {
+    let Some(switch) = session.borrow_mut().switch.take() else { return };
+    log(format!("switch to {} failed: {why}; the shell of {} stays", switch.frontend.id,
+                session.borrow().active_frontend.as_ref().map(|f| f.id.as_str()).unwrap_or("-")));
+    procs::signal_group(switch.pid, libc::SIGKILL);
+    let frontends = session.borrow().frontends.clone();
+    FrontendsHub::change(&frontends, |view| {
+        view.pending.clear();
+        view.phase = Phase::Running;
+    });
+    let _ = switch.reply.send(Outcome::error(ErrorCode::Failed, why));
+}
+
+fn switch_timeout(session: &SessionRef, number: u64) {
+    let (late, timeout) = {
+        let this = session.borrow();
+        (this.switch.as_ref().is_some_and(|s| s.number == number), this.config.manifest.frontends.switch_timeout)
+    };
+    if late {
+        switch_failed(session, format!("the new shell did not show itself within {} s", timeout.as_secs()));
+    }
+}
+
+/// SIGTERM, then after `timeout` SIGKILL to its whole group (a process that is no child of the
+/// session's list any more: the shell of the frontend before)
+async fn stop_pid(session: &SessionRef, pid: Pid, timeout: Duration) {
+    let mut exited = wait_for(session, pid);
+    procs::signal(pid, libc::SIGTERM);
+    if tokio::time::timeout(timeout, &mut exited).await.is_err() {
+        log(format!("pid {pid} did not end within {} s: killed", timeout.as_secs()));
+        procs::signal_group(pid, libc::SIGKILL);
+        let _ = tokio::time::timeout(KILL_GRACE, &mut exited).await;
+    } else {
+        // Its group may still have members (the client processes of the shell)
+        procs::signal_group(pid, libc::SIGTERM);
+    }
+}
+
 // --- The end ---
 
 /// Ends the session in order (once); Event::Exit(code) follows when everything has stopped
@@ -746,6 +1019,11 @@ pub fn end(session: &SessionRef, ending: Ending, code: i32) {
         }
         log(format!("ending the session ({:?}, {:?})", ending.action, ending.initiator));
         this.set_state(State::Ending, Some(ending));
+        // A switch under way ends with the session: its new shell goes first
+        if let Some(switch) = this.switch.take() {
+            procs::signal_group(switch.pid, libc::SIGTERM);
+            let _ = switch.reply.send(Outcome::error(ErrorCode::Busy, "the session ends"));
+        }
     }
     let session = session.clone();
     tokio::task::spawn_local(async move {
@@ -927,6 +1205,7 @@ pub async fn run(
     config: Config,
     listener: tokio::net::UnixListener,
     autostart_listener: tokio::net::UnixListener,
+    frontends_listener: tokio::net::UnixListener,
     hub: HubRef,
     backend: &str,
 ) -> i32 {
@@ -959,7 +1238,28 @@ pub async fn run(
     autostart_rpc::AutostartHub::watch(&autostart);
     let autostart_service = AutostartService::client(autostart.clone());
 
-    let session = Session::new(config, hub, events, Rc::new(power), autostart);
+    // The frontends installed and the user's choice, read on a blocking thread
+    let (installed, chosen) = {
+        let directories = config.manifest.frontends.directories.clone();
+        let settings_path = config.settings_path.clone();
+        tokio::task::spawn_blocking(move || {
+            let (installed, problems) = frontends::scan(&directories, &maia_mime::languages());
+            for problem in problems {
+                log(format!("not a frontend: {problem}"));
+            }
+            let (settings, problem) = frontends::load_settings(&settings_path);
+            if let Some(problem) = problem {
+                log(format!("the settings are not read, the defaults apply: {problem}"));
+            }
+            (installed, Some(settings.frontend).filter(|f| !f.is_empty()))
+        })
+        .await
+        .unwrap_or_default()
+    };
+    let frontends_hub = FrontendsHub::new(installed);
+    let frontends_service = FrontendsService::client(frontends_hub.clone(), events.clone());
+
+    let session = Session::new(config, hub, events, Rc::new(power), autostart, frontends_hub, chosen);
     start(&session);
 
     loop {
@@ -971,6 +1271,10 @@ pub async fn run(
             accepted = autostart_listener.accept() => match accepted {
                 Ok((stream, _)) => autostart_rpc::serve(stream, autostart_service.clone()),
                 Err(error) => log(format!("accept (autostart): {error}")),
+            },
+            accepted = frontends_listener.accept() => match accepted {
+                Ok((stream, _)) => frontends_rpc::serve(stream, frontends_service.clone()),
+                Err(error) => log(format!("accept (frontends): {error}")),
             },
             _ = sigchld.recv() => reaped(&session, procs::reap()),
             Some(event) = event_queue.recv() => match event {
@@ -987,6 +1291,9 @@ pub async fn run(
                 Event::StartApp(start, reply) => {
                     let _ = reply.send(start_app(&session, start));
                 }
+                Event::SwitchFrontend(id, reply) => switch_frontend(&session, id, reply),
+                Event::ShellShown { frontend, pid } => shell_shown(&session, frontend, pid),
+                Event::SwitchTimeout(number) => switch_timeout(&session, number),
                 Event::Exit(code) => return code,
             },
             Some(signal) = power_queue.recv() => power_signal(&session, signal),
