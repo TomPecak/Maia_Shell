@@ -29,6 +29,7 @@ contracts (see "Principles" below).
 | Appearance | `maia-appearance-service` + `Maia.Appearance`: window decorations per frontend |
 | Maia Settings | Wi-Fi, Power, Notifications (English only for now) |
 | Shells | Lumen (desktop, the reference), Maia (tablet face), older: Ubuntu 24.04, XPLuna, Experimental |
+| Frontends | each with a `metadata.json` (KDE's KPlugin format, stable ids); `maia-session-service` + `Maia.Frontends`: the chosen frontend at login, a switch by a new shell process next to the old one, ended once the new one is on screen (TODO 9) |
 
 ---
 
@@ -116,8 +117,8 @@ contracts (see "Principles" below).
       `PinnedApps` of `Maia.Apps`, and `TasksModel` of `Maia.Windows` showing the pinned
       applications with the running ones (one button per application, running or not). Lumen's
       taskbar and start menu, Maia's dock, each a list of its frontend's own. The Ubuntu 24.04 and
-      XPLuna frontends later, with their own work. For now each frontend names itself; that goes
-      with a rebuilt frontend switch (TODO 9).
+      XPLuna frontends later, with their own work. For now each frontend names itself; the shell
+      process knows its frontend now (`MAIA_FRONTEND`), so it can go (TODO 9).
 - [ ] **Mock-ups in Lumen's quick settings:** airplane mode (NetworkManager and rfkill), night light
       (KWin's night light, or the compositor's).
 - [x] **Files** (2026-11-29, branch `maia/files`): `maia-files-service` (folders live, search, places,

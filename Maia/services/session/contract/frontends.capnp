@@ -32,7 +32,8 @@ enum ErrorCode {
   none @0;
   notFound @1;            # no frontend of that id is installed
   busy @2;                # the session is not running, or another switch is under way
-  failed @3;              # the new shell ended or did not show itself in time; the old one stays
+  failed @3;              # the new shell ended or did not show itself in time (session.toml's
+                          # switch_timeout, 60 s); the old one stays
 }
 
 struct Result {

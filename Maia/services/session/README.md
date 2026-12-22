@@ -13,7 +13,9 @@ prepares the environment and ends with `exec` into it; the service then:
    KDE's units, the compositor last.
 
 It is the only part of Maia that talks to systemd-logind (power off, reboot, sleep, what the system
-offers). Shells and apps reach it over Cap'n Proto through the `Maia.Session` QML module.
+offers), and it runs the shell of the active frontend and switches to another one (below). Shells
+and apps reach it over Cap'n Proto through the `Maia.Session`, `Maia.Autostart` and
+`Maia.Frontends` QML modules.
 
 ```
 SDDM
@@ -33,7 +35,10 @@ SDDM
 | `service/` | The service (Rust): `session.rs` the event loop, `manifest.rs` session.toml, `policy.rs` restarts, `procs.rs` processes, `power.rs` logind, `rpc.rs` Cap'n Proto, `ready.rs` the ready helper |
 | `contract/autostart.capnp` | The autostart's settings, on a socket of their own: the entries, setEnabled, addApplication, remove |
 | `service/` (autostart) | `autostart.rs` the entries and their changes, `autostart_rpc.rs` its Cap'n Proto and the inotify watch |
+| `contract/frontends.capnp` | The frontends, on a socket of their own: the installed ones, the active one, the phase; switchTo, shown |
+| `service/` (frontends) | `frontends.rs` the frontends' metadata, the user's choice (maia-session-service.json), the one a session starts with; `frontends_rpc.rs` its Cap'n Proto; the switch in `session.rs` |
 | `qml/` | The QML module `Maia.Session`: `Session` (singleton), `SessionChildrenModel` |
+| `frontends/` | The QML module `Maia.Frontends`: `Frontends` (singleton), `FrontendsModel`; `reportShown` for the shell |
 | `autostart/` | The QML module `Maia.Autostart`: `Autostart` (singleton), `AutostartModel`; Maia Settings › Startup Apps |
 | `../../DeployFiles/etc/maia/session.toml` | What a session runs; installed to `<prefix>/etc/maia/session.toml`, one per Maia version |
 
@@ -113,6 +118,37 @@ user's directory only, so KDE and GNOME read the same choices: a system entry is
 user's copy with `Hidden=true`; the user's own entries can be removed. They apply from the next
 login.
 
+## Frontends
+
+A frontend is a directory with a `metadata.json` in KDE's KPlugin format and the QML of its shell:
+
+```json
+{ "KPlugin": { "Id": "org.maia.lumen", "Name": "Lumen", "Description": "…", "Icon": "…",
+               "Version": "0.2.0", "FormFactors": ["desktop"] },
+  "X-Maia-Entry": "shell/Main.qml", "X-Maia-Preview": "assets/preview.png" }
+```
+
+- The frontends are the ones of `[frontends] directories` in session.toml (`<prefix>/frontends`, or
+  `$MAIA_FRONTENDS_PATH`), by name; an earlier directory hides a frontend of the same id in a later
+  one. A broken `metadata.json` is said in the log, and that directory is no frontend.
+- The session starts with the user's choice (`$MAIA_CONFIG_DIR/maia-session-service.json`, the
+  service's own settings file: `{ "frontend": "org.maia.maia" }`), else session.toml's `default`
+  (Lumen), else the first one.
+- The shell (the process of kind `shell`) gets `MAIA_FRONTEND` (the id), `MAIA_FRONTEND_DIR` and
+  `MAIA_FRONTEND_ENTRY` (the QML file). appMaiaServer loads that file for its whole life and says
+  when it is on screen (`shown`): once its visible root windows drew their first frame, or, for a
+  frontend whose windows are client processes of the shell (Maia), once one of them did.
+- **A switch** (`switchTo`, e.g. a frontends menu through `Frontends.switchTo`): the shell of the
+  new frontend starts next to the running one (phase `switching`). Once it is on screen, the old
+  shell is ended (SIGTERM, then SIGKILL to its group), the new frontend is the active one and is
+  remembered for the next login; the answer comes then. A new shell that ends, or does not show
+  itself within `switch_timeout` (60 s), is ended and the old one stays: the answer is `failed`.
+  One switch at a time (`busy`). A shell that crashes later starts again with the active frontend.
+- The new shell takes over the D-Bus names of the old one (`org.maia.WindowManagerX11Service`,
+  `com.maia.LocaleSettings`), which still runs during the switch.
+- Running the shell by hand (a debugger, `run_maia_nested_wayland.sh --compositor-only`): set
+  `MAIA_FRONTEND_ENTRY` to a frontend's `shell/Main.qml` and `MAIA_FRONTEND` to its id.
+
 ## Ending
 
 - **Logout:** the answer comes at once; then the applications (SIGTERM to their groups, 3 s, then
@@ -132,6 +168,7 @@ login.
 | `MAIA_SESSION_MANIFEST` | session.toml to read (default `<prefix>/etc/maia/session.toml`) |
 | `MAIA_SESSION_SOCKET` | the socket (default `$XDG_RUNTIME_DIR/maia/session-$XDG_SESSION_ID.sock`); every child gets it |
 | `MAIA_AUTOSTART_SOCKET` | the autostart's socket (default next to the session's: `autostart-$XDG_SESSION_ID.sock`); every child gets it |
+| `MAIA_FRONTENDS_SOCKET` | the frontends' socket (default next to the session's: `frontends-$XDG_SESSION_ID.sock`); every child gets it |
 | `MAIA_SESSION_AUTOSTART=1` | the autostart entries start also in test mode (a test with its own XDG directories) |
 | `MAIA_SESSION_BACKEND` | `logind` (default) or `fake`: power actions only logged, nothing reaches the machine |
 | `MAIA_SESSION_FAKE_LOGIND=deny` | the fake refuses every action (a cancelled password dialog) |
@@ -152,6 +189,13 @@ runs the session without the shell, to start it from a debugger).
 - `tst_session` (CTest `maia-session-qml`): `Maia.Session` against the real service.
 - `tst_autostart` (CTest `maia-autostart-qml`): `Maia.Autostart` against the real service: a switch
   shown at once and never flickering back, JavaScript callbacks, rows changed one by one.
+- `cargo test` (frontends): the metadata (also of Maia's own frontends), broken metadata, the
+  directories, the starting frontend, the settings file; the service with a fake shell: a switch,
+  busy, a new shell that crashes or never shows itself, a crash after a switch, the chosen
+  frontend at the start.
+- `tst_frontends` (CTest `maia-frontends-qml`): `Maia.Frontends` against the real service, with the
+  test program itself as the shell saying it is on screen through the module: the frontends, a
+  switch from JavaScript, a shell that never shows itself, no service.
 - Maia Settings' page tests (`maia-settings-pages`): the Startup Apps page next to the real session
   and apps services.
 - A nested session: `run_maia_nested_wayland.sh` (compositor `kwin-nested`, fake logind, its own

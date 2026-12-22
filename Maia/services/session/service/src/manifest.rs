@@ -277,7 +277,7 @@ impl Manifest {
                 .map(PathBuf::from)
                 .collect(),
             default: raw.frontends.default,
-            switch_timeout: Duration::from_secs(raw.frontends.switch_timeout.unwrap_or(20).max(1)),
+            switch_timeout: Duration::from_secs(raw.frontends.switch_timeout.unwrap_or(60).max(1)),
         };
         if processes.iter().filter(|p| p.kind == Kind::Shell).count() > 1 {
             return Err("more than one process of kind \"shell\"".into());
@@ -344,7 +344,7 @@ mod tests {
         // The frontends: Maia's own, Lumen until the user chooses
         assert_eq!(manifest.frontends.directories, [PathBuf::from("/opt/Maia/Maia_0.2.0/frontends")]);
         assert_eq!(manifest.frontends.default, "org.maia.lumen");
-        assert_eq!(manifest.frontends.switch_timeout, Duration::from_secs(20));
+        assert_eq!(manifest.frontends.switch_timeout, Duration::from_secs(60));
     }
 
     #[test]

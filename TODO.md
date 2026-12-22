@@ -351,53 +351,38 @@ decorations.
 
 ## 9. Frontends: switching rebuilt; frontends stop naming themselves for their pinned apps
 
-A frontend is switched inside the running shell, and no Maia process knows for sure which frontend
-it belongs to. Until that changes, the pinned applications (`PinnedApps` of `Maia.Apps`, the lists
-of `maia-apps-service`) need every frontend to name itself in QML:
-`PinnedApps { scope: PinnedApps.Frontend; frontend: "org.maia.lumen"; panel: "taskbar" }`.
+### Done (branch `maia/frontends-service`, 2026-12-22)
 
-### What happens
+- Each frontend has a `metadata.json` in KDE's KPlugin format with a stable reverse-DNS id
+  (`org.maia.lumen`, `org.maia.maia`, `org.maia.ubuntu`, `org.maia.xpluna`, `org.maia.console`,
+  `org.maia.watch`, `org.maia.experimental`) and `X-Maia-Entry`, the QML of its shell.
+- `maia-session-service` knows the frontends (session.toml `[frontends]`), starts the shell with the
+  user's choice (`maia-session-service.json`), else the default (Lumen); contract
+  `frontends.capnp` on its own socket, QML module `Maia.Frontends`.
+- One shell process is one frontend: a switch starts the new shell next to the old one and ends the
+  old one once the new one is on screen (`shown`, after its first frame); a new shell that ends or
+  does not show itself in time is ended and the old one stays. No in-process switch, no KWin
+  reconfiguration, no fixed wait; `org.maia.FrontendManager` (D-Bus), `MFrontendModel` and the
+  SCXML state machine are gone. The frontends' menus use `Frontends.installed`/`switchTo`.
+- Tested: the service with a fake shell, `Maia.Frontends` with the test program as the shell, and
+  by hand in headless Wayfire with the real shell: Lumen → Maia (0.65 s) → Ubuntu (1.1 s) → XPLuna,
+  the choice kept across sessions, nothing left after the session.
 
-All in `Maia/BackendLib/server/` (`FrontendLoader.cpp`, `FrontendManagerService.cpp`):
+### Still open
 
-- The switch happens in the same process and the same `QQmlEngine`: the old frontend's root
-  objects are deleted (`deleteQmlEngineRootObjects`) and the new one is loaded into the engine
-  that still holds the old one's singletons, cached components and their state.
-- The state machine reconfigures KWin twice (before and after loading, because the decorations are
-  written to `kwinrc`); the class doing it is still `WindowManagerX11Service`.
-- After loading, `WaitAfterLoaded` waits a fixed 10 s (`QTimer::singleShot(10000)`), during which a
-  switch is ignored: a patch over races, not a fix for them.
-- A frontend's id is `sha1(directory name)`: renaming the directory makes it another frontend.
-- The saved choice is ignored at the start ("TYMCZASOWO WYŁĄCZONE"): Maia always starts with
-  "Ubuntu 24.04".
-- `org.maia.FrontendManager` lives in `appMaiaServer` (D-Bus), not in a service with a contract:
-  services with per-frontend state (`maia-appearance-service`, now the pinned applications) learn
-  about a switch through the shell.
-
-### Fix
-
-- A stable id in each frontend's metadata, reverse-DNS (`org.maia.lumen`, `org.maia.maia`,
-  `org.maia.ubuntu`, `org.maia.xpluna`): the ids the frontends already write for their pinned
-  applications, so the user's lists keep their keys.
-- The active frontend is a setting of a service with a contract (`watch`), e.g. the session
-  service; the shell reads it at the start, and the saved choice is respected.
-- One shell process is one frontend for its whole life: a switch is the session service stopping
-  the shell and starting a new one with `--frontend <id>` (what it already does for its children).
-  A fresh QML engine each time, no KWin reconfiguration in the middle of a load, no 10 s wait. The
-  appearance service applies the new frontend's look before the new shell shows its first frame.
-- The QML modules get the frontend from their process. `PinList.frontend` in
-  `Maia/services/apps/contract/apps.capnp` becomes optional: empty means the frontend of the
-  caller's shell process, and the service binds a subscription to it when it is made (so an old
-  frontend's dock never sees the new frontend's lists during a switch). Only an editor of other
-  frontends' lists (Maia Settings) still names one. The frontends drop `frontend:` from
-  `PinnedApps`.
-
-### Done when
-
-Switching between all frontends many times leaves no state of the previous one (its singletons,
-timers, windows); Maia starts with the frontend chosen last; no frontend's QML names its own id;
-the user's pinned applications are where they were before the change. Tests for the switch (the
-session service's tests, a GUI test through the frontends) and for the optional `frontend`.
+- **Frontends stop naming themselves.** The QML modules get the frontend from their process
+  (`MAIA_FRONTEND`). `PinList.frontend` in `Maia/services/apps/contract/apps.capnp` becomes
+  optional: empty means the frontend of the caller's shell process, and the service binds a
+  subscription to it when it is made. Only an editor of other frontends' lists (Maia Settings) still
+  names one. The frontends drop `frontend:` from `PinnedApps`; `FrontendLook { frontend: "Lumen" }`
+  (Maia.Appearance) the same, with the users' remembered looks moved to the ids by hand.
+- **Animations of a switch.** The old shell plays its way out and the new one its way in: the
+  session service asks the old shell to leave (`leave`, answered when its animation ended) and the
+  new one to enter once it is loaded, instead of ending the old one at once.
+- **XPLuna's first start** on an account copies its icon themes into `~/.local/share/icons` in the
+  shell's GUI thread (`Backend.installIconTheme`): about 30 s in which its first frame waits. To the
+  appearance service, or at least off the GUI thread.
+- A Maia Settings page to choose the frontend (name, description, preview, form factors).
 
 ## 10. Displays: the primary screen, a layout per set of screens, the shell on every screen
 
