@@ -228,6 +228,26 @@ pub fn children_of(parent: Pid) -> Vec<Pid> {
     out
 }
 
+/// Whether `pid` is `ancestor` or one of its descendants (a client process of the shell): its
+/// parents through /proc, at most 32 of them
+pub fn descends_from(pid: Pid, ancestor: Pid) -> bool {
+    let mut current = pid;
+    for _ in 0..32 {
+        if current == ancestor {
+            return true;
+        }
+        if current <= 1 {
+            return false;
+        }
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{current}/stat")) else { return false };
+        match parent_of_stat(&stat) {
+            Some(parent) => current = parent,
+            None => return false,
+        }
+    }
+    false
+}
+
 /// The parent from /proc/<pid>/stat: "pid (name) state ppid …"; the name may contain ") "
 fn parent_of_stat(stat: &str) -> Option<Pid> {
     let after = &stat[stat.rfind(')')? + 1..];
@@ -264,6 +284,20 @@ mod tests {
         assert_eq!(parent_of_stat("42 (a) b) S 7 42 42 0"), Some(7));
         assert_eq!(parent_of_stat("1 (systemd) S 0 1 1 0"), Some(0));
         assert_eq!(parent_of_stat("garbage"), None);
+    }
+
+    #[test]
+    fn descendants() {
+        let me = std::process::id() as Pid;
+        let parent = parent_of_stat(&std::fs::read_to_string("/proc/self/stat").unwrap()).unwrap();
+        assert!(descends_from(me, me));
+        assert!(descends_from(me, parent));
+        assert!(!descends_from(parent, me));
+        let mut child = std::process::Command::new("sleep").arg("5").spawn().unwrap();
+        assert!(descends_from(child.id() as Pid, me));
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(!descends_from(i32::MAX, me));
     }
 
     #[test]

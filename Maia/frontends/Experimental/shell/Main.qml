@@ -4,6 +4,7 @@ import QtQuick
 import org.kde.layershell 1.0 as LayerShell
 
 import Maia.Backend
+import Maia.Frontends
 
 // Experimental: test bench of Maia Shell for the layer-shell behavior.
 //
@@ -58,10 +59,6 @@ Window {
 
     // --- Frontend switcher ---
 
-    MFrontendModel {
-        id: frontends
-    }
-
     Row {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
@@ -69,26 +66,26 @@ Window {
         spacing: 8
 
         Repeater {
-            model: frontends
+            model: Frontends.installed
 
             delegate: Rectangle {
                 id: frontendButton
 
                 required property string frontendId
-                required property string frontendName
-                required property bool frontendActive
+                required property string name
+                required property bool active
 
                 width: label.implicitWidth + 32
                 height: 36
                 radius: 8
-                color: frontendActive ? "#4d96ff"
+                color: frontendButton.active ? "#4d96ff"
                      : mouseArea.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.08)
 
                 Text {
                     id: label
 
                     anchors.centerIn: parent
-                    text: frontendButton.frontendName
+                    text: frontendButton.name
                     color: "white"
                     font.pixelSize: 14
                 }
@@ -99,8 +96,8 @@ Window {
                     anchors.fill: parent
                     hoverEnabled: true
                     onClicked: {
-                        if (!frontendButton.frontendActive)
-                            frontends.setActiveFrontend(frontendButton.frontendId)
+                        if (!frontendButton.active)
+                            Frontends.switchTo(frontendButton.frontendId)
                     }
                 }
             }

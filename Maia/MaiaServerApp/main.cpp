@@ -18,6 +18,7 @@
 #include <Backend.hpp>
 #include <ShellIconTheme.hpp>
 #include <helper/Process.hpp>
+#include <FirstFrameReporter.hpp>
 #include <private/ProxyWindowServer.hpp>
 #include <FrontendModules.hpp>
 #include <MaiaPaths.hpp>
@@ -109,6 +110,8 @@ int main(int argc, char *argv[])
         //SERVER
 
         Server server(&app, swapInterwalOption);
+        if (!server.start())
+            return 2;
 
         int retValue = app.exec();
 
@@ -194,6 +197,10 @@ int main(int argc, char *argv[])
 
         showWindow(engine, proxyVisibleOption);
         server.installWindow(engine);
+        // A window of the frontend: the session service is told once it is on screen (the frontend's
+        // root may have no window of its own, as the Maia frontend's)
+        FirstFrameReporter firstFrame;
+        firstFrame.watch(engine);
 
         auto retValue = app.exec();
 

@@ -1,4 +1,5 @@
 #include "FrontendsConnection.h"
+#include "ShellReport.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -196,6 +197,11 @@ void FrontendsConnection::sendShown()
         request.setPid(pid);
         tasks.add(request.send().ignoreResult());
     });
+}
+
+void reportShown(const QString &frontend)
+{
+    FrontendsConnection::instance()->reportShown(frontend);
 }
 
 // --- KJ thread ---

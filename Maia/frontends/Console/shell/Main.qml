@@ -5,6 +5,7 @@ import org.kde.kirigami as Kirigami
 
 import Maia.Apps
 import Maia.Backend
+import Maia.Frontends
 import Maia.Power as Power
 import Maia.Network as Network
 
@@ -15,7 +16,7 @@ import Maia.Network as Network
 // Keyboard: Left / Right along a row, Up / Down between the rows (the tabs, the games, the
 // buttons, the activities), Enter chooses, Escape goes back. Home (or F1) opens the control center
 // (the time, the battery, Wi-Fi, another interface). Escape on the home screen offers the other
-// frontends of Maia (MFrontendModel).
+// frontends of Maia (Maia.Frontends).
 //
 // Real data: the games installed (desktop entries of the category Game), the Media tab's
 // applications (AudioVideo), the battery, Wi-Fi. The covers of the well known games are in
@@ -945,10 +946,6 @@ Window {
 
     // --- Leaving: the other frontends of Maia, or staying ---
 
-    MFrontendModel {
-        id: frontendModel
-    }
-
     Rectangle {
         id: exitDialog
 
@@ -959,10 +956,11 @@ Window {
         // Opens with "Stay" chosen
         function ask() {
             const list = []
-            for (let i = 0; i < frontendModel.rowCount(); ++i) {
-                const index = frontendModel.index(i, 0)
-                if (!frontendModel.data(index, Qt.UserRole + 5))   // ActiveRole
-                    list.push({ id: frontendModel.data(index, Qt.UserRole + 1), name: frontendModel.data(index, Qt.UserRole + 2) })
+            const frontends = Frontends.installed
+            for (let i = 0; i < frontends.count; ++i) {
+                const index = frontends.index(i, 0)
+                if (!frontends.data(index, FrontendsModel.ActiveRole))
+                    list.push({ id: frontends.data(index, FrontendsModel.IdRole), name: frontends.data(index, FrontendsModel.NameRole) })
             }
             list.push({ id: "", name: qsTr("Stay") })
             choices = list
@@ -974,7 +972,7 @@ Window {
             const target = choices[choice]
             root.zone = "row"
             if (target && target.id.length > 0)
-                frontendModel.setActiveFrontend(target.id)
+                Frontends.switchTo(target.id)
         }
 
         anchors.centerIn: parent

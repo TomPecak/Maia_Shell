@@ -23,6 +23,7 @@ qt_add_qml_module(MaiaFrontends
         ServiceLink.h ServiceLink.cpp
         RowSync.h
         FrontendsConnection.h FrontendsConnection.cpp
+        ShellReport.h
         FrontendsModel.h FrontendsModel.cpp
         Frontends.h Frontends.cpp
 )

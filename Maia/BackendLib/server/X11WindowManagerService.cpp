@@ -1,5 +1,6 @@
 #include "X11WindowManagerService.hpp"
 
+#include <QDBusConnectionInterface>
 #include <QDBusConnection>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
@@ -29,7 +30,11 @@ WindowManagerX11Service::WindowManagerX11Service(QObject *parent)
         qDebug() << "[Warning] Session bus is not connected.";
     }
 
-    if (!bus.registerService(QStringLiteral("org.maia.WindowManagerX11Service"))) {
+    // Taken over from the shell of the frontend before, which still runs during a switch
+    const auto registered = bus.interface()->registerService(QStringLiteral("org.maia.WindowManagerX11Service"),
+                                                             QDBusConnectionInterface::ReplaceExistingService,
+                                                             QDBusConnectionInterface::AllowReplacement);
+    if (!registered.isValid() || registered.value() != QDBusConnectionInterface::ServiceRegistered) {
         qDebug() << "[ERROR] Failed to register D-Bus service";
         return;
     }

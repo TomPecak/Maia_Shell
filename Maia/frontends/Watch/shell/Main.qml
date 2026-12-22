@@ -6,6 +6,7 @@ import org.kde.kirigami as Kirigami
 
 import Maia.Apps
 import Maia.Backend
+import Maia.Frontends
 import Maia.Power as Power
 import Maia.Network as Network
 
@@ -16,7 +17,7 @@ import Maia.Network as Network
 // Mouse: the wheel turns the bezel (the next watch face, or scrolls the apps and the interfaces),
 // dragging swipes (left / right: faces; up: the apps; down: the quick settings), a click on the
 // crown goes home (and from the face to the apps). Switch in the quick settings lists the other
-// frontends of Maia (MFrontendModel) on the watch; one click goes there.
+// frontends of Maia (Maia.Frontends) on the watch; one click goes there.
 //
 // Real data: the applications (their icons in the honeycomb), the battery, Wi-Fi.
 Window {
@@ -597,10 +598,6 @@ Window {
 
             // --- Other interfaces: the frontends of Maia, one click goes there ---
 
-            MFrontendModel {
-                id: frontendModel
-            }
-
             Item {
                 anchors.fill: parent
                 opacity: root.page === "switch" ? 1 : 0
@@ -641,19 +638,19 @@ Window {
                         spacing: screen.size * 0.025
 
                         Repeater {
-                            model: frontendModel
+                            model: Frontends.installed
 
                             delegate: Rectangle {
                                 id: choice
 
                                 required property string frontendId
-                                required property string frontendName
-                                required property bool frontendActive
+                                required property string name
+                                required property bool active
 
                                 width: screen.size * 0.62
                                 height: screen.size * 0.12
                                 radius: height / 2
-                                color: frontendActive ? "#2f7cf6" : (choiceArea.containsMouse ? "#2a2f3a" : "#1c2029")
+                                color: choice.active ? "#2f7cf6" : (choiceArea.containsMouse ? "#2a2f3a" : "#1c2029")
                                 scale: choiceArea.pressed ? 0.95 : 1
                                 Behavior on color { ColorAnimation { duration: 150 } }
                                 Behavior on scale { NumberAnimation { duration: 120 } }
@@ -662,10 +659,10 @@ Window {
                                     anchors.centerIn: parent
                                     width: parent.width - parent.height
                                     horizontalAlignment: Text.AlignHCenter
-                                    text: choice.frontendName
+                                    text: choice.name
                                     color: "white"
                                     font.pixelSize: screen.size * 0.048
-                                    font.weight: choice.frontendActive ? Font.Bold : Font.Normal
+                                    font.weight: choice.active ? Font.Bold : Font.Normal
                                     elide: Text.ElideRight
                                 }
                                 MouseArea {
@@ -674,8 +671,8 @@ Window {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     onClicked: {
-                                        if (!choice.frontendActive)
-                                            frontendModel.setActiveFrontend(choice.frontendId)
+                                        if (!choice.active)
+                                            Frontends.switchTo(choice.frontendId)
                                     }
                                 }
                             }

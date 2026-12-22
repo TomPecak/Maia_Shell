@@ -3,6 +3,7 @@ import QtQuick.Controls
 import org.kde.layershell 1.0 as LayerShell
 
 import Maia.Backend
+import Maia.Frontends
 
 import XPLunaFrontend
 
@@ -49,10 +50,6 @@ Window {
         enabled: recentAppsContextMenu.visible
     }
 
-    MFrontendModel{
-        id: frontendManager
-    }
-
     XPMenu {
         id: recentAppsContextMenu
         //width: 127
@@ -80,14 +77,11 @@ Window {
 
             Instantiator {
                 id: frontendsInstantiator
-                model: frontendManager
+                model: Frontends.installed
                 delegate: XPMenuItem {
-                    text: model.frontendName
-                    active: !model.frontendActive
-                    onTriggered: {
-                        console.log("1-- onTrigger() new frontend = " + model.frontendId)
-                        frontendManager.activeFrontend = model.frontendId
-                    }
+                    text: model.name
+                    active: !model.active
+                    onTriggered: Frontends.switchTo(model.frontendId)
                 }
 
                 onObjectAdded: (index, object) => frontendSubmenu.insertItem(index, object)

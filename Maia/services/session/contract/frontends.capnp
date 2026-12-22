@@ -81,6 +81,7 @@ interface FrontendsService {
   switchTo @1 (id :Text) -> (result :Result);
 
   # Called by a shell process the session started (appMaiaServer), once its frontend is on screen:
-  # its first frames are drawn. frontend: its MAIA_FRONTEND; pid: its own process id.
+  # its first frames are drawn. frontend: its MAIA_FRONTEND; pid: its own process id, the shell's or
+  # one of the shell's own processes (a frontend may draw in client processes of the shell).
   shown @2 (frontend :Text, pid :UInt32) -> ();
 }

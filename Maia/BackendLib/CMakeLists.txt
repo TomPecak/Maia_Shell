@@ -20,7 +20,7 @@ ecm_setup_version(${MAIA_VERSION}
     SOVERSION ${PROJECT_VERSION_MAJOR})
 
 
-find_package(Qt6 ${REQUIRED_QT_VERSION} REQUIRED NO_MODULE COMPONENTS Core Gui Quick DBus Concurrent Scxml)
+find_package(Qt6 ${REQUIRED_QT_VERSION} REQUIRED NO_MODULE COMPONENTS Core Gui Quick DBus Concurrent)
 find_package(KF6 ${REQUIRED_KF_VERSION} REQUIRED COMPONENTS Config WindowSystem)
 
 pkg_check_modules(XCB_SHAPE REQUIRED IMPORTED_TARGET xcb-shape)
@@ -66,10 +66,6 @@ qt_add_qml_module(${PROJECT_NAME}
     SOURCES private/WindowInputMask.cpp
     SOURCES server/Server.hpp
     SOURCES server/Server.cpp
-    SOURCES MFrontendModel.hpp
-    SOURCES MFrontendModel.cpp
-    SOURCES server/FrontendManagerService.hpp
-    SOURCES server/FrontendManagerService.cpp
     SOURCES private/ProxyWindowServer.cpp
     SOURCES private/ProxyWindowServer.hpp
     SOURCES server/X11WindowManagerService.hpp
@@ -84,7 +80,8 @@ qt_add_qml_module(${PROJECT_NAME}
     SOURCES client/private/ProxyWindowController.cpp
     SOURCES MProxyWindow.hpp
     SOURCES MProxyWindow.cpp
-    SOURCES server/FrontendInfo.hpp
+    SOURCES FirstFrameReporter.hpp
+    SOURCES FirstFrameReporter.cpp
     SOURCES cmake_config.h.in
     SOURCES MIconItem.hpp
     SOURCES MIconItem.cpp
@@ -101,19 +98,6 @@ qt_add_qml_module(${PROJECT_NAME}
 # This ensures that cmake_config.h, which is generated in the build directory, will be seen by the compiler
 target_include_directories(${PROJECT_NAME} PUBLIC ${CMAKE_CURRENT_BINARY_DIR})
 
-qt6_add_statecharts(${PROJECT_NAME}
-    scxml/GuiManagerStateMachine.scxml
-)
-
-# D-Bus contract of the frontend manager: the adaptor for the service (FrontendManagerAdaptor) and the
-# proxy for the clients (FrontendManagerInterface) are both generated from the same XML
-set(FRONTEND_MANAGER_DBUS_XML ${CMAKE_CURRENT_SOURCE_DIR}/dbus/org.maia.FrontendManager.xml)
-set_source_files_properties(${FRONTEND_MANAGER_DBUS_XML} PROPERTIES CLASSNAME FrontendManagerInterface)
-qt_add_dbus_adaptor(FRONTEND_MANAGER_DBUS_SOURCES ${FRONTEND_MANAGER_DBUS_XML}
-    ${CMAKE_CURRENT_SOURCE_DIR}/server/FrontendManagerService.hpp FrontendManagerService
-    frontendmanager_adaptor FrontendManagerAdaptor)
-qt_add_dbus_interface(FRONTEND_MANAGER_DBUS_SOURCES ${FRONTEND_MANAGER_DBUS_XML} frontendmanager_interface)
-target_sources(${PROJECT_NAME} PRIVATE ${FRONTEND_MANAGER_DBUS_SOURCES})
 
 
 
@@ -126,12 +110,12 @@ target_include_directories(${PROJECT_NAME} PUBLIC
 target_link_libraries(${PROJECT_NAME}
     PUBLIC Maia::FrontendModules  # QmlGui.hpp holds a FrontendModules
     PUBLIC Maia::Paths            # ~/.config/maia/<version>/
+    PUBLIC Maia::Frontends        # FirstFrameReporter: the shell's frontend is on screen
     PRIVATE Qt6::Core
     PRIVATE Qt6::DBus
     PRIVATE Qt6::Gui
     PRIVATE Qt6::Quick
     PRIVATE Qt6::Concurrent
-    PUBLIC Qt6::Scxml
     PRIVATE KF6::ConfigCore
     PRIVATE KF6::WindowSystem
 

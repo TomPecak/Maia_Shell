@@ -52,41 +52,18 @@ void QmlGui::initQmlEngine()
         Qt::QueuedConnection);
 }
 
+// At the end of the process (SIGTERM from the session service): the frontend's objects go before
+// the engine
 void QmlGui::deleteQmlEngineRootObjects()
 {
-    //close all root QQuickWindows, if we dont close all windows, when we switch frontend, thhey sometimes stay some windows, for example some side panel windows
-    for (QObject *rootObject : engine.rootObjects()) {
-        if (QQuickWindow *window = qobject_cast<QQuickWindow *>(rootObject)) {
-            //window->close();
-            //window->deleteLater();
-        }
+    for (QObject *rootObject : engine.rootObjects())
         rootObject->deleteLater();
-    }
-
-    engine.clearComponentCache();
 }
 
-void QmlGui::loadFromModule(QAnyStringView uri, QAnyStringView typeName)
-{
-    qDebug() << "[INFO] " << __PRETTY_FUNCTION__ << " uri=" << uri << " typeName=" << typeName;
-    engine.loadFromModule(uri, typeName);
-
-    //Make sure the main QML object is loaded.
-    if (engine.rootObjects().isEmpty()) {
-        qDebug() << "QCoreApplication::quit() 1";
-        QCoreApplication::quit();
-    }
-}
-
-void QmlGui::load(const QString &filePath)
+bool QmlGui::load(const QString &filePath)
 {
     qDebug() << "[ INFO ]" << __PRETTY_FUNCTION__ << " filePath=" << filePath;
     frontendModules.registerForFile(engine, filePath);
     engine.load(filePath);
-
-    //Make sure the main QML object is loaded.
-    if (engine.rootObjects().isEmpty()) {
-        qDebug() << "QCoreApplication::quit() 2";
-        QCoreApplication::quit();
-    }
+    return !engine.rootObjects().isEmpty();
 }

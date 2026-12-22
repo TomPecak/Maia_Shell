@@ -4,6 +4,7 @@ import QtQuick.Controls
 import org.kde.layershell 1.0 as LayerShell
 
 import Maia.Backend
+import Maia.Frontends
 
 import GnomeFrontend
 
@@ -50,10 +51,6 @@ Window {
         enabled: contextMenu.visible
     }
 
-    MFrontendModel{
-        id: frontendManager
-    }
-
     Settings {
         id: settings
         category: "ThemeInstallationWarning"
@@ -83,7 +80,7 @@ Window {
 
         onAccepted: {
             // Switch frontend and mark warning as shown
-            frontendManager.activeFrontend = warningDialog.pendingFrontendId
+            Frontends.switchTo(warningDialog.pendingFrontendId)
             settings.dontShowAgain = true
             warningDialog.pendingFrontendId = ""  // Clear
         }
@@ -124,20 +121,18 @@ Window {
 
             Instantiator {
                 id: frontendsInstantiator
-                model: frontendManager
+                model: Frontends.installed
                 delegate: GMenuItem {
-                    text: model.frontendName
-                    active: !model.frontendActive
+                    text: model.name
+                    active: !model.active
                     onTriggered: {
-                        console.log("1-- onTrigger() new frontend = " + model.frontendId)
-
                         // Check if this is the first switch – if so, show dialog
                         if (!settings.dontShowAgain) {
                             warningDialog.pendingFrontendId = model.frontendId
                             warningDialog.open()
                         } else {
                             // If already seen, switch immediately
-                            frontendManager.activeFrontend = model.frontendId
+                            Frontends.switchTo(model.frontendId)
                         }
                     }
                 }

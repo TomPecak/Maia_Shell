@@ -1,5 +1,6 @@
 #include "LocaleSettingsService.hpp"
 
+#include <QDBusConnectionInterface>
 #include <KSharedConfig>
 #include <KConfigGroup>
 #include "../maia_version.h"
@@ -15,7 +16,10 @@ LocaleSettingsService::LocaleSettingsService(QObject *parent)
 
     auto connection = QDBusConnection::sessionBus();
 
-    if (!connection.registerService(ServiceName)) {
+    // Taken over from the shell of the frontend before, which still runs during a switch
+    const auto registered = connection.interface()->registerService(ServiceName, QDBusConnectionInterface::ReplaceExistingService,
+                                                                    QDBusConnectionInterface::AllowReplacement);
+    if (!registered.isValid() || registered.value() != QDBusConnectionInterface::ServiceRegistered) {
         qCritical() << "[Service] CRITICAL: Failed to register service:"
                     << ServiceName
                     << connection.lastError().message();

@@ -1,31 +1,28 @@
 #pragma once
 
+// The shell process (appMaiaServer --mode server): one frontend for its whole life (FrontendLoader),
+// and the D-Bus services the frontends still use (the locale's settings, KWin's reconfiguration
+// for XPLuna).
+
 #include <QGuiApplication>
 #include <QObject>
-#include <QQmlApplicationEngine>
 
-#include "FrontendManagerService.hpp"
 #include "FrontendLoader.hpp"
 #include "LocaleSettingsService.hpp"
+#include "X11WindowManagerService.hpp"
 
 class Server : public QObject
 {
     Q_OBJECT
 public:
     explicit Server(QGuiApplication *app = nullptr, int swapInterval = 0);
-    ~Server();
+    ~Server() override;
 
-    //d-bus request from client
-    void handleFrontendChangeRequest(const QString &themeId);
-    void handleFrontendChangeRequest(const FrontendInfo & forntend);
-
-private Q_SLOTS:
-    void handleGuiManagerFrontendChanged(const QString &themeId);
+    // false: there is no frontend to show
+    bool start();
 
 private:
-    FrontendManagerService m_frontendManagerService;
-
     LocaleSettingsService m_localeSettingsService;
-
-    FrontendLoader m_guiManager;
+    WindowManagerX11Service m_x11WindowManagerService;
+    FrontendLoader m_frontendLoader;
 };

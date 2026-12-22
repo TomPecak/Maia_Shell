@@ -918,9 +918,14 @@ fn activate(session: &SessionRef, frontend: Frontend) {
 }
 
 /// A shell says its frontend is on screen: the session's shell started, or the new shell of a
-/// switch, which takes the old one's place
+/// switch, which takes the old one's place. The process that says it may be the shell or one of its
+/// own processes (the Maia frontend draws in client processes of the shell).
 fn shell_shown(session: &SessionRef, frontend: String, pid: u32) {
-    let switched = session.borrow().switch.as_ref().is_some_and(|s| s.pid == pid as Pid && s.frontend.id == frontend);
+    let switched = session
+        .borrow()
+        .switch
+        .as_ref()
+        .is_some_and(|s| s.frontend.id == frontend && procs::descends_from(pid as Pid, s.pid));
     if switched {
         let (switch, index) = {
             let mut this = session.borrow_mut();
@@ -930,7 +935,7 @@ fn shell_shown(session: &SessionRef, frontend: String, pid: u32) {
             let mut this = session.borrow_mut();
             let child = &mut this.children[index];
             let old = child.view.pid as Pid;
-            child.view.pid = pid;
+            child.view.pid = switch.pid as u32;
             child.view.state = ChildState::Running;
             // An outdated restart of the old one does nothing
             child.generation += 1;
@@ -938,7 +943,7 @@ fn shell_shown(session: &SessionRef, frontend: String, pid: u32) {
             this.publish(index);
             (old, timeout)
         };
-        log(format!("{frontend} is on screen (pid {pid}): the shell of the frontend before it ends"));
+        log(format!("{frontend} is on screen (pid {pid} of the shell {}): the shell of the frontend before it ends", switch.pid));
         activate(session, switch.frontend);
         let frontends = session.borrow().frontends.clone();
         FrontendsHub::change(&frontends, |view| {
@@ -956,7 +961,8 @@ fn shell_shown(session: &SessionRef, frontend: String, pid: u32) {
         let this = session.borrow();
         (this.shell, this.active_frontend.as_ref().map(|f| f.id.clone()))
     };
-    let ours = index.is_some_and(|i| session.borrow().children[i].view.pid == pid);
+    let shell_pid = index.map(|i| session.borrow().children[i].view.pid as Pid).filter(|p| *p > 0);
+    let ours = shell_pid.is_some_and(|shell| procs::descends_from(pid as Pid, shell));
     if ours && active.as_deref() == Some(frontend.as_str()) {
         log(format!("{frontend} is on screen (pid {pid})"));
         let frontends = session.borrow().frontends.clone();

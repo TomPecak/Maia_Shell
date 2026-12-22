@@ -3,6 +3,7 @@ import org.kde.layershell 1.0 as LayerShell
 import Maia.Displays
 
 import Maia.Backend
+import Maia.Frontends
 
 // Context menu of the desktop in the style of iPadOS, opened by a right click on the wallpaper.
 //
@@ -78,10 +79,6 @@ Window {
             else
                 window.close()
         }
-    }
-
-    MFrontendModel {
-        id: frontends
     }
 
     // Outside of the menus: a click closes the menu, a right click moves it
@@ -181,15 +178,15 @@ Window {
         Repeater {
             id: frontendRepeater
 
-            model: frontends
+            model: Frontends.installed
 
             delegate: Column {
                 id: frontendRow
 
                 required property int index
                 required property string frontendId
-                required property string frontendName
-                required property bool frontendActive
+                required property string name
+                required property bool active
 
                 width: parent ? parent.width : 0
 
@@ -198,15 +195,15 @@ Window {
                 }
 
                 MenuItem {
-                    text: frontendRow.frontendName
+                    text: frontendRow.name
                     checkColumn: true
-                    checked: frontendRow.frontendActive
-                    Accessible.checked: frontendRow.frontendActive
+                    checked: frontendRow.active
+                    Accessible.checked: frontendRow.active
 
                     onClicked: {
                         window.close()
-                        if (!frontendRow.frontendActive)
-                            frontends.setActiveFrontend(frontendRow.frontendId)
+                        if (!frontendRow.active)
+                            Frontends.switchTo(frontendRow.frontendId)
                     }
                 }
             }

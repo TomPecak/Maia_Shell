@@ -1,44 +1,33 @@
 #pragma once
 
+// FrontendLoader: the frontend of this shell process, for its whole life. The session service
+// (maia-session-service) chooses it and starts the shell with it in the environment:
+//
+//   MAIA_FRONTEND        its id ("org.maia.lumen")
+//   MAIA_FRONTEND_ENTRY  the QML file of its shell
+//
+// A switch to another frontend is the session service starting another shell process: nothing of
+// a frontend is ever unloaded here but at the end. Once the frontend is on screen, the session
+// service is told (FirstFrameReporter).
+
 #include <QObject>
 
-#include "FrontendInfo.hpp"
+#include "../FirstFrameReporter.hpp"
 #include "QmlGui.hpp"
-#include "X11WindowManagerService.hpp"
-
-
-
-class GuiManagerStateMachine;
 
 class FrontendLoader : public QObject
 {
     Q_OBJECT
 public:
-    explicit FrontendLoader(QObject *parent = nullptr,
-                        QGuiApplication *app = nullptr,
-                        int swapIntervalOption = 0);
-    ~FrontendLoader();
+    explicit FrontendLoader(QObject *parent = nullptr, QGuiApplication *app = nullptr, int swapIntervalOption = 0);
+    ~FrontendLoader() override;
 
-    void startGui(const FrontendInfo & frontend);
-
-    void tryLoadFrontend(const FrontendInfo &frontend);
+    // false: no frontend to load (no MAIA_FRONTEND_ENTRY), or it did not load
+    bool start();
 
     void uninit();
 
-Q_SIGNALS:
-    void frontendUnloaded();
-    void frontendChanged(const QString frontendId);
-
-private Q_SLOTS:
-    void handleKwinReconfigured();
-
 private:
-    void loadFrontend();
-
-private:
-    QString HOME_ENV;
-    WindowManagerX11Service m_x11WindowManagerService;
     QmlGui m_qmlGui;
-    FrontendInfo m_currentFrontend;
-    GuiManagerStateMachine *changeFrontendStateMachine;
+    FirstFrameReporter m_firstFrame;
 };

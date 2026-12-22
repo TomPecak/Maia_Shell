@@ -2,7 +2,7 @@ import QtQuick
 import org.kde.layershell 1.0 as LayerShell
 import Maia.Displays
 
-import Maia.Backend as Maia
+import Maia.Frontends
 
 import LumenFrontend
 
@@ -100,10 +100,6 @@ Window {
             else
                 Shell.closeDesktopMenu()
         }
-    }
-
-    Maia.MFrontendModel {
-        id: frontends
     }
 
     // Outside of the menus: a click closes the menu, a right click moves it
@@ -207,22 +203,20 @@ Window {
         Repeater {
             id: frontendRepeater
 
-            model: frontends
+            model: Frontends.installed
 
             delegate: LMenuItem {
-                required property string frontendId
-                required property string frontendName
-                required property bool frontendActive
+                required property var model
 
-                text: frontendName
-                iconName: frontendActive ? "checkmark-symbolic" : ""
+                text: model.name
+                iconName: model.active ? "checkmark-symbolic" : ""
                 iconColor: Theme.accent
-                Accessible.checked: frontendActive
+                Accessible.checked: model.active
 
                 onClicked: {
                     Shell.closeDesktopMenu()
-                    if (!frontendActive)
-                        frontends.setActiveFrontend(frontendId)
+                    if (!model.active)
+                        Frontends.switchTo(model.frontendId)
                 }
             }
         }

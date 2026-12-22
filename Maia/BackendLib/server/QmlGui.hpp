@@ -17,8 +17,9 @@ public:
     void initQmlEngine();
 
     void deleteQmlEngineRootObjects();
-    void loadFromModule(QAnyStringView uri, QAnyStringView typeName);
-    void load(const QString &filePath);
+    // false: its root object was not made (the errors are in the log)
+    bool load(const QString &filePath);
+    QQmlApplicationEngine &qmlEngine() { return engine; }
 
 private:
     QGuiApplication *m_app = nullptr;
