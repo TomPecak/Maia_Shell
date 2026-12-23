@@ -401,15 +401,13 @@ Window {
                     enabled: entry.enabled
                     shortcut: entry.shortcut
                     hasSubmenu: entry.submenu
-                    // A check mark of a toggle that is on; else the application's icon
-                    iconName: entry.toggle !== 0 && entry.checked ? "checkmark-symbolic" : ""
-                    iconColor: Theme.accent
-                    iconSource: entry.toggle !== 0 ? "" : entry.iconSource
+                    // A toggle: its check mark while it is on; else the application's icon
+                    checkColumn: entry.toggle !== 0
+                    checked: entry.checked
+                    iconSource: entry.iconSource
                     iconIsMask: entry.iconIsMask
                     highlighted: (d.levels.length > level.depth && d.levels[level.depth].entryId === entry.entryId)
                                  || level.current === entry.index
-                    Accessible.checkable: entry.toggle !== 0
-                    Accessible.checked: entry.checked
 
                     onHoveredChanged: {
                         if (!hovered)

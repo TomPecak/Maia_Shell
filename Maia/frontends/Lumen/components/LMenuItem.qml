@@ -6,6 +6,12 @@ import LumenFrontend
 
 // Item of LMenu: icon, text and an arrow when the item opens a submenu.
 // Disabled items are dimmed and do not react to the mouse.
+//
+// A choice (the frontends, a tray menu's toggles, a view's sort order): checkColumn, and `checked`
+// draws the check mark in the icon's column, as Windows 11's menus. The item is not checkable: a
+// click does not change `checked`, so a binding to the model's state stays.
+//
+//   LMenuItem { text: model.name; checkColumn: true; checked: model.active }
 T.AbstractButton {
     id: item
 
@@ -15,6 +21,9 @@ T.AbstractButton {
     // That icon is one grey on transparency: drawn in the text's colour
     property bool iconIsMask: false
     property color iconColor: Theme.textPrimary
+    // The icon's column holds a check mark, shown while `checked`, instead of an icon
+    property bool checkColumn: false
+    property color checkColor: Theme.accent
     property bool hasSubmenu: false
     // Keyboard shortcut shown on the right, e.g. "Ctrl+C"
     property string shortcut
@@ -32,6 +41,8 @@ T.AbstractButton {
 
     Accessible.role: hasSubmenu ? Accessible.ButtonMenu : Accessible.MenuItem
     Accessible.name: text
+    Accessible.checkable: checkColumn
+    Accessible.checked: checkColumn && checked
 
     background: Rectangle {
         radius: Theme.radiusSmall
@@ -52,7 +63,19 @@ T.AbstractButton {
             iconName: item.iconName
             size: 16
             tint: item.enabled ? item.iconColor : Theme.textTertiary
-            visible: item.iconSource === ""
+            visible: !item.checkColumn && item.iconSource === ""
+        }
+
+        LIcon {
+            id: checkMark
+
+            objectName: "checkMark"
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            iconName: "checkmark-symbolic"
+            size: 16
+            tint: item.enabled ? item.checkColor : Theme.textTertiary
+            visible: item.checkColumn && item.checked
         }
 
         Kirigami.Icon {
@@ -60,7 +83,7 @@ T.AbstractButton {
             anchors.verticalCenter: parent.verticalCenter
             width: 16
             height: 16
-            visible: item.iconSource !== ""
+            visible: !item.checkColumn && item.iconSource !== ""
             source: item.iconSource
             isMask: item.iconIsMask
             color: item.enabled ? Theme.textPrimary : Theme.textTertiary

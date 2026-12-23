@@ -209,9 +209,8 @@ Window {
                 required property var model
 
                 text: model.name
-                iconName: model.active ? "checkmark-symbolic" : ""
-                iconColor: Theme.accent
-                Accessible.checked: model.active
+                checkColumn: true
+                checked: model.active
 
                 onClicked: {
                     Shell.closeDesktopMenu()

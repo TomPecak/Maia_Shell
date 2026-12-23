@@ -1016,12 +1016,12 @@ Window {
                         visible: !menuEntry.isSeparator
                         text: menuEntry.modelData.text || ""
                         shortcut: menuEntry.modelData.shortcut || ""
-                        iconName: menuEntry.checkable ? (menuEntry.modelData.checked ? "checkmark-symbolic" : "")
-                                                      : (menuEntry.modelData.icon || "")
+                        iconName: menuEntry.modelData.icon || ""
+                        checkColumn: menuEntry.checkable
+                        checked: menuEntry.modelData.checked === true
                         // An application's own icon (Open with)
                         iconSource: menuEntry.modelData.appIcon || ""
                         hasSubmenu: menuEntry.modelData.hasSubmenu === true
-                        iconColor: menuEntry.checkable ? Theme.accent : Theme.textPrimary
                         enabled: menuEntry.modelData.enabled !== false
                         onClicked: {
                             menuLayer.hide()
