@@ -24,4 +24,12 @@ IconImage {
     name: tinted ? "" : iconName
     source: tinted && iconName.length > 0 ? Qt.resolvedUrl("../assets/icons/" + iconName + ".svg") : ""
     color: tinted ? tint : "transparent"
+
+    // No name, no icon: IconImage keeps drawing its last picture when its source is emptied (a
+    // menu's check mark that moved to another item stayed). Hidden only while the name is empty;
+    // otherwise the caller's own `visible` applies.
+    Binding on visible {
+        value: false
+        when: icon.iconName.length === 0
+    }
 }

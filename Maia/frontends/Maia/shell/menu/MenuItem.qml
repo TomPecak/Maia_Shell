@@ -92,7 +92,8 @@ T.AbstractButton {
             sourceSize: Qt.size(width, height)
             source: symbolName.length > 0 ? Qt.resolvedUrl("../../assets/icons/" + symbolName + ".svg") : ""
             color: item.enabled ? item.labelColor : item.disabledColor
-            visible: !appIcon.visible
+            // An emptied source leaves IconImage's last picture: no name, not shown
+            visible: !appIcon.visible && symbolName.length > 0
         }
 
         Kirigami.Icon {
